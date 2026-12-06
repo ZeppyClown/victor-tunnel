@@ -11,6 +11,8 @@ export function createFlight({ sceneApi, trackEl, reducedMotion, onChapterChange
   let trigger;
   let animation;
   let scrollLock = null;
+  let tour;
+  let tourInput;
 
   function applyProgress() {
     const p = state.progress;
@@ -42,7 +44,7 @@ export function createFlight({ sceneApi, trackEl, reducedMotion, onChapterChange
   }
   if (chapter === undefined) applyProgress();
 
-  function goTo(p, { instant = false } = {}) {
+  function seek(p, { instant = false } = {}) {
     if (!trigger || scrollLock) return;
     const progress = gsap.utils.clamp(0, 1, p);
     window.scrollTo({ top: trigger.start + (trigger.end - trigger.start) * progress, behavior: "instant" });
@@ -54,7 +56,41 @@ export function createFlight({ sceneApi, trackEl, reducedMotion, onChapterChange
     }
   }
 
+  function stopTour() {
+    tour?.kill();
+    tour = null;
+    tourInput?.abort();
+    tourInput = null;
+  }
+
+  function startTour() {
+    if (!trigger || scrollLock) return;
+    stopTour();
+    tourInput = new AbortController();
+    const options = { passive: true, capture: true, signal: tourInput.signal };
+    for (const event of ["wheel", "pointerdown", "touchstart", "keydown"]) {
+      window.addEventListener(event, stopTour, options);
+    }
+    const position = { progress: trigger.progress };
+    tour = gsap.to(position, {
+      progress: 1,
+      duration: 4.5,
+      ease: "power2.inOut",
+      onUpdate: () => seek(position.progress),
+      onComplete() {
+        seek(1, { instant: true });
+        stopTour();
+      },
+    });
+  }
+
+  function goTo(p, opts) {
+    stopTour();
+    seek(p, opts);
+  }
+
   function disable() {
+    stopTour();
     if (scrollLock) return;
     scrollLock = {
       y: window.scrollY,
@@ -95,11 +131,12 @@ export function createFlight({ sceneApi, trackEl, reducedMotion, onChapterChange
   return {
     getProgress: () => state.progress,
     getChapter: () => chapter,
-    goTo,
+    goTo, startTour,
     nudge(delta) { goTo((trigger ? trigger.progress : state.progress) + delta); },
     disable,
     enable,
     destroy() {
+      stopTour();
       if (scrollLock) unlockScroll();
       trigger?.kill(false);
       animation?.kill();

@@ -509,14 +509,12 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
   const normal = new THREE.Vector3(0, 0, 1);
   const textureEntries = films.map(() => ({
     material: new THREE.MeshBasicMaterial({ color: placeholder }),
-    requested: false,
+    loading: null,
   }));
   const textureLoader = new THREE.TextureLoader();
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   let wallBrightness = 1;
-  let texturesToRequest = textureEntries.length;
   let disposed = false;
-  let displayFont;
 
   // Slots are laid out first; projects are assigned once every slot (and so
   // every neighbour) is known.
@@ -671,11 +669,9 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
 
   function ensureTexture(card) {
     const entry = textureEntries[card.filmIndex];
-    if (entry.requested) return;
-    entry.requested = true;
-    texturesToRequest--;
+    if (entry.loading) return entry.loading;
 
-    function finish(texture) {
+    function applyTexture(texture) {
       if (disposed) {
         texture.dispose();
         return;
@@ -698,19 +694,55 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
       invalidate();
     }
 
-    function fallback() {
-      if (disposed) return;
-      displayFont ??= document.fonts.load('700 64px "Bodoni Moda"').catch(() => undefined);
-      displayFont.then(() => {
-        if (!disposed) finish(titleTexture(card.film));
+    entry.loading = new Promise((resolve, reject) => {
+      const finish = (texture) => {
+        clearTimeout(timeout);
+        try {
+          applyTexture(texture);
+          resolve();
+        } catch (error) {
+          reject(error);
+        }
+      };
+      const fallback = () => {
+        try {
+          finish(titleTexture(card.film));
+        } catch (error) {
+          reject(error);
+        }
+      };
+      // A stalled image must not hold the entire portfolio at the loader.
+      const timeout = setTimeout(fallback, 8000);
+      if (!card.film.poster) {
+        fallback();
+        return;
+      }
+      textureLoader.load(card.film.poster, (texture) => {
+        if (entry.material.map) texture.dispose(); // a title fallback already won
+        else finish(texture);
+      }, undefined, () => {
+        if (!entry.material.map) fallback();
       });
-    }
+    });
+    return entry.loading;
+  }
 
-    if (card.film.poster) {
-      textureLoader.load(card.film.poster, finish, undefined, fallback);
-    } else {
-      fallback();
-    }
+  async function prepare(onProgress) {
+    let ready = 0;
+    await Promise.all(textureEntries.map(async (_, index) => {
+      const card = cards.find((item) => item.filmIndex === index);
+      if (card) await ensureTexture(card);
+      onProgress(++ready / textureEntries.length);
+    }));
+    // Wait for a frame with all of the textures uploaded.
+    await new Promise((resolve) => {
+      const complete = () => {
+        frameHooks.delete(complete);
+        resolve();
+      };
+      frameHooks.add(complete);
+      invalidate();
+    });
   }
 
   // State ------------------------------------------------------------------
@@ -763,11 +795,7 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
     if (next !== progress) invalidate();
     progress = next;
     positionCamera(camera, progress, offsetX, offsetY, clamp(velocity * -0.016, -0.01, 0.01));
-    if (!texturesToRequest) return;
-    for (const card of cards) {
-      if (card.home.position.distanceToSquared(camera.position) <= 45 ** 2) ensureTexture(card);
-      if (!texturesToRequest) break;
-    }
+
   }
 
   function updateFigure(dt) {
@@ -1091,7 +1119,7 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
       aimingHead = target != null;
       if (target) headTarget.copy(target);
     },
-    ensureTexture, nearestCardForFilm, highlightedCard, pullTarget, cardScreenRect,
+    prepare, ensureTexture, nearestCardForFilm, highlightedCard, pullTarget, cardScreenRect,
     onFrame(cb) { frameHooks.add(cb); },
     offFrame(cb) { frameHooks.delete(cb); },
     setParallaxEnabled, resize, dispose,

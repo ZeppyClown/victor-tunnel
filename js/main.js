@@ -7,6 +7,15 @@
 import { initUI, showLoadError, onChapterChange, pullCallbacks } from "./ui.js";
 
 const DATA_URL = "data/projects.json";
+const root = document.documentElement;
+const loader = document.querySelector("[data-intro]");
+const loadingStatus = document.querySelector("[data-loading-status]");
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+function reportProgress(percent) {
+  loadingStatus.textContent = `Loading portfolio… ${percent}%`;
+}
+
 const debug = (window.__tunnelDebug ??= {});
 debug.pulledFilm ??= null;
 
@@ -54,6 +63,7 @@ function withLock(flight) {
     getProgress: () => flight.getProgress(),
     getChapter: () => flight.getChapter(),
     goTo: (p, opts) => flight.goTo(p, opts),
+    startTour: () => flight.startTour(),
     nudge: (delta) => flight.nudge(delta),
     disable() { if (locks++ === 0) flight.disable(); },
     enable() { if (locks > 0 && --locks === 0) flight.enable(); },
@@ -71,6 +81,16 @@ async function build3d(projects, reducedMotion, isTouch) {
       import("./pull.js"),
     ]);
     sceneApi = createScene({ canvas: document.getElementById("scene-canvas"), films: projects, reducedMotion, isTouch });
+    reportProgress(15);
+    await Promise.all([
+      sceneApi.prepare((fraction) => reportProgress(15 + Math.round(80 * fraction))),
+      document.fonts.ready,
+    ]);
+    reportProgress(100);
+    await nextFrame();
+    await nextFrame(); // give the browser a chance to paint the completed loader
+    root.classList.remove("boot-loading");
+    window.scrollTo({ top: 0, behavior: "instant" });
     const flight = withLock(createFlight({
       sceneApi,
       trackEl: document.getElementById("scroll-track"),
@@ -119,6 +139,9 @@ async function boot() {
     return;
   }
 
+  loader.classList.add("is-leaving");
+  if (reducedMotion) loader.hidden = true;
+  else window.setTimeout(() => { loader.hidden = true; }, 250);
   initUI({ films: data.projects, site, mode: "3d", reducedMotion, isTouch, ...result });
 }
 

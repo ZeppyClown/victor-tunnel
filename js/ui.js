@@ -1,13 +1,12 @@
 // js/ui.js — DOM chrome around the 3D stage (SPEC §7, §10; SPEC-v3 §8–§10).
 //
 // HUD, chapter caption, ch03 hint + contact links, hover tooltip + tap-to-pull,
-// index dropdown, list view (also the no-WebGL page), intro, sound, keyboard,
+// index dropdown, list view (also the no-WebGL page), sound, keyboard,
 // deep links.
 //
 // `onChapterChange` and `pullCallbacks` are exported so main.js can hand them
 // to createFlight / createPull before initUI runs; they only touch static DOM.
 
-const INTRO_KEY = "vc-intro-seen";
 const TAP_DISTANCE = 8;
 const TAP_TIME = 300;
 
@@ -47,7 +46,6 @@ const el = {
   listNote: $("[data-list-note]"),
   listTitle: $("#list-title"),
   intro: $("[data-intro]"),
-  introEnter: $('[data-intro] [data-action="enter"]'),
   tooltip: $("[data-tooltip]"),
   announcer: $("[data-announcer]"),
   status: $("[data-status]"),
@@ -62,12 +60,10 @@ const state = {
   sceneApi: null,
   flight: null,
   pull: null,
-  reducedMotion: false,
   isTouch: false,
   chapter: 0,
   panel: null,            // null | "list"
   menuOpen: false,        // index dropdown
-  introOpen: false,
   returnFocus: null,
   hovered: null,
   pulledId: null,
@@ -126,7 +122,7 @@ function focusStage() {
 }
 
 const has3d = () => state.mode === "3d" && !!state.pull;
-const overlayOpen = () => state.introOpen || state.panel !== null;
+const overlayOpen = () => state.panel !== null;
 
 // ---------------------------------------------------------------------------
 // Chapter caption + hint (fired by flight.js)
@@ -164,10 +160,10 @@ export function onChapterChange(chapter) {
 }
 
 function syncHint() {
-  const show = state.chapter === 3 && !state.pulledId && !state.introOpen && state.mode === "3d";
+  const show = state.chapter === 3 && !state.pulledId && state.mode === "3d";
   el.hint.classList.toggle("is-visible", show);
   // Contact links: in ch03 and whenever the index is open (SPEC-v3 §10).
-  const contact = !state.introOpen && (state.chapter === 3 || state.menuOpen);
+  const contact = state.chapter === 3 || state.menuOpen;
   el.corner.classList.toggle("is-contact", contact);
 }
 
@@ -303,50 +299,6 @@ function syncOverlayLock() {
 }
 
 // ---------------------------------------------------------------------------
-// Intro
-// ---------------------------------------------------------------------------
-
-function introSeen() {
-  try { return sessionStorage.getItem(INTRO_KEY) === "1"; } catch { return false; }
-}
-
-function markIntroSeen() {
-  try { sessionStorage.setItem(INTRO_KEY, "1"); } catch { /* private mode */ }
-  root.classList.add("intro-seen");
-}
-
-function openIntro() {
-  state.introOpen = true;
-  el.intro.hidden = false;
-  el.introEnter.focus({ preventScroll: true });
-  syncOverlayLock();
-  syncHint();
-}
-
-function closeIntro({ focus = true } = {}) {
-  if (!state.introOpen) return;
-  state.introOpen = false;
-  markIntroSeen();
-  if (state.reducedMotion) {
-    el.intro.hidden = true;
-  } else {
-    el.intro.classList.add("is-leaving");
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      el.intro.hidden = true;
-      el.intro.classList.remove("is-leaving");
-    };
-    el.intro.addEventListener("transitionend", finish, { once: true });
-    window.setTimeout(finish, 700);
-  }
-  syncOverlayLock();
-  syncHint();
-  if (focus) focusStage();
-}
-
-// ---------------------------------------------------------------------------
 // List view (modal panel in 3D mode; the page itself in fallback mode)
 // ---------------------------------------------------------------------------
 
@@ -358,7 +310,6 @@ function setListDom(open) {
 
 function openPanel(name) {
   if (name !== "list" || !state.ready || state.mode !== "3d") return;
-  if (state.introOpen) closeIntro({ focus: false });
   closeMenu({ restoreFocus: false });
   if (state.panel === name) return;
   state.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -393,7 +344,7 @@ function togglePanel(name) {
 }
 
 function trapTab(e) {
-  const container = state.introOpen ? el.intro : state.panel ? el.list : null;
+  const container = state.panel ? el.list : null;
   if (!container) return;
   const items = focusables(container);
   if (!items.length) return;
@@ -436,7 +387,6 @@ function buildIndex(films) {
 
 function openMenu({ focus = true } = {}) {
   if (!has3d() || state.menuOpen) return;
-  if (state.introOpen) closeIntro({ focus: false });
   if (state.panel) closePanel({ restoreFocus: false });
   state.menuOpen = true;
   el.index.classList.add("is-open");
@@ -691,7 +641,6 @@ function whenClosed(fn) {
 
 function goHome() {
   if (!has3d()) return;
-  if (state.introOpen) closeIntro({ focus: false });
   closePanel({ restoreFocus: false });
   closeMenu({ restoreFocus: false });
   focusStage();
@@ -712,8 +661,7 @@ function onKeyDown(e) {
   if (e.repeat && ONE_SHOT.has(key)) return;
 
   if (key === "Escape") {
-    if (state.introOpen) closeIntro();
-    else if (state.menuOpen) closeMenu();
+    if (state.menuOpen) closeMenu();
     else if (state.panel) closePanel();
     else if (state.pull?.isOpen()) state.pull.close();
     else return;
@@ -723,12 +671,6 @@ function onKeyDown(e) {
 
   if (isTypingTarget(e.target)) return;
   if (!state.ready || state.mode !== "3d") return;
-
-  if (state.introOpen) {
-    if (key === "Enter") { e.preventDefault(); closeIntro(); }
-    else if (key === "l" || key === "L") { e.preventDefault(); openPanel("list"); }
-    return;
-  }
 
   switch (key) {
     case "i":
@@ -799,7 +741,6 @@ function followHash() {
   if (!has3d()) return;
   const id = filmIdFromHash();
   if (!id || id === state.pulledId) return;
-  if (state.introOpen) closeIntro({ focus: false });
   closePanel({ restoreFocus: false });
   closeMenu({ restoreFocus: false });
   state.pull.pullFilm(id);
@@ -813,7 +754,7 @@ function followHash() {
 export function showLoadError(error) {
   root.classList.add("boot-failed");
   el.intro.hidden = true;
-  root.classList.add("intro-seen");
+  root.classList.remove("boot-loading");
   if (location.protocol !== "file:") {
     el.statusBody.textContent =
       "The project list (data/projects.json) didn’t load" +
@@ -829,14 +770,13 @@ export function showLoadError(error) {
  * @param {object} opts.site       { owner, contact, mainSite }
  * @param {"3d"|"list"} opts.mode   "list" when WebGL / the 3D modules failed
  */
-export function initUI({ films, site = {}, mode, sceneApi = null, flight = null, pull = null, reducedMotion = false, isTouch = false, note = "" }) {
+export function initUI({ films, site = {}, mode, sceneApi = null, flight = null, pull = null, isTouch = false, note = "" }) {
   state.films = films;
   state.byId = new Map(films.map((f) => [f.id, f]));
   state.mode = mode;
   state.sceneApi = sceneApi;
   state.flight = flight;
   state.pull = pull;
-  state.reducedMotion = reducedMotion;
   state.isTouch = isTouch;
 
   buildIndex(films);
@@ -847,7 +787,8 @@ export function initUI({ films, site = {}, mode, sceneApi = null, flight = null,
 
   if (mode !== "3d") {
     // The list is the page.
-    root.classList.add("mode-list", "intro-seen");
+    root.classList.add("mode-list");
+    root.classList.remove("boot-loading");
     el.intro.hidden = true;
     el.list.classList.add("is-open");
     el.list.removeAttribute("inert");
@@ -871,7 +812,6 @@ export function initUI({ films, site = {}, mode, sceneApi = null, flight = null,
   document.addEventListener("pointerdown", onDocPointerDown, true);
   el.indexWrap.addEventListener("focusout", onMenuFocusOut);
   document.querySelector('[data-action="close-list"]').addEventListener("click", () => closePanel());
-  el.introEnter.addEventListener("click", () => closeIntro());
   el.indexList.addEventListener("click", onIndexClick);
   el.indexList.addEventListener("keydown", onIndexKey);
   initSound();
@@ -899,15 +839,7 @@ export function initUI({ films, site = {}, mode, sceneApi = null, flight = null,
   if (flight && !state.chapter) onChapterChange(flight.getChapter());
   syncHint();
 
-  // Deep link wins over the intro.
-  if (filmIdFromHash()) {
-    markIntroSeen();
-    el.intro.hidden = true;
-    followHash();
-  } else if (!introSeen()) {
-    openIntro();
-  } else {
-    el.intro.hidden = true;
-  }
+  if (filmIdFromHash()) followHash();
+  else flight.startTour();
   window.addEventListener("hashchange", followHash);
 }

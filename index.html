@@ -14,15 +14,10 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23050505'/%3E%3Crect x='6' y='9' width='20' height='12.5' fill='none' stroke='%23d9a441' stroke-width='1.5'/%3E%3Cellipse cx='16' cy='26.5' rx='9' ry='1.6' fill='%23d9c39a'/%3E%3C/svg%3E">
 
   <script>
-    // Before first paint: flag JS, returning visitors (skip the intro),
-    // reduced motion, and file:// (module scripts can't load from disk).
+    // Show the loader before the first paint.
     (function (root) {
       root.classList.remove("no-js");
-      root.classList.add("js");
-      try {
-        if (sessionStorage.getItem("vc-intro-seen") === "1") root.classList.add("intro-seen");
-      } catch (e) {}
-      if (location.hash.length > 1) root.classList.add("intro-seen"); // deep link to a project
+      root.classList.add("js", "boot-loading");
       if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) root.classList.add("reduced-motion");
       if (location.protocol === "file:") root.classList.add("boot-failed");
     })(document.documentElement);
@@ -130,13 +125,11 @@
     <nav class="contact contact--list" data-list-contact aria-label="Contact" hidden></nav>
   </section>
 
-  <!-- First-visit intro (once per session). The scene renders, dimmed, behind it. -->
-  <div class="intro" data-intro role="dialog" aria-modal="true" aria-labelledby="intro-title" aria-describedby="intro-desc" hidden>
+  <div class="intro" data-intro>
     <div class="intro-inner">
-      <h1 class="intro-title" id="intro-title">Victor Chua</h1>
+      <h1 class="intro-title">Victor Chua</h1>
       <p class="intro-sub">Selected work</p>
-      <p class="intro-desc" id="intro-desc">Scroll to fly through the work. At the floor, pull one off the wall.</p>
-      <button type="button" class="intro-enter" data-action="enter">Enter</button>
+      <p class="intro-desc" data-loading-status role="status">Loading portfolio… 0%</p>
     </div>
   </div>
 

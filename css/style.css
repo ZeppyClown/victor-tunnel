@@ -86,7 +86,6 @@ button {
 /* Shared text-button style: underlined text, no boxes. */
 .hud-btn,
 .panel-close,
-.intro-enter,
 .detail-link,
 .status-link {
   text-decoration: underline;
@@ -99,7 +98,6 @@ button {
 @media (hover: hover) {
   .hud-btn:hover,
   .panel-close:hover,
-  .intro-enter:hover,
   .status-link:hover { color: var(--ink); text-decoration-color: currentColor; }
 }
 
@@ -897,10 +895,11 @@ html.mode-list .list-view .panel-close { display: none; }
   place-items: center;
   padding: var(--edge);
   background: rgba(5, 5, 5, 0.72);
-  transition: opacity 600ms ease;
+  transition: opacity 250ms ease;
 }
 
-html.js:not(.intro-seen) .intro[hidden] { display: grid !important; } /* show before JS boots, no flash */
+html.boot-loading:not(.boot-failed) { overflow: hidden; }
+html.boot-loading .hud { visibility: hidden; }
 
 .intro.is-leaving { opacity: 0; pointer-events: none; }
 
@@ -933,17 +932,6 @@ html.js:not(.intro-seen) .intro[hidden] { display: grid !important; } /* show be
   font-size: 15px;
   line-height: 1.6;
   color: var(--dim);
-}
-
-.intro-enter {
-  margin-top: clamp(28px, 5vh, 44px);
-  padding: 10px 4px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: var(--accent);
-  text-decoration-color: currentColor;
 }
 
 /* ----------------------------------------------------------------------- */
