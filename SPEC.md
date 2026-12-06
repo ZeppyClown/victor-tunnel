@@ -1,11 +1,11 @@
-# Leon Vasari — Card Tunnel Portfolio: Build Spec (v2)
+# Victor Chua — Card Tunnel Portfolio: Build Spec (v2)
 
 v2 supersedes v1 entirely (v1 was a CSS ring tunnel — do not reuse its approach).
 Reference: MotionSites "Card Tunnel" (https://motionsites.ai/?prompt=card-tunnel), reconstructed from its demo video.
 
-# Build the Leon Vasari Card Tunnel portfolio
+# Build the Victor Chua Card Tunnel portfolio
 
-Build a single-page portfolio website for "Leon Vasari — Filmography". It is a 3D
+Build a single-page portfolio website for "Victor Chua — Filmography". It is a 3D
 cylindrical gallery: the visitor flies through a dark tunnel whose walls are
 tiled with film cards, arrives at a warm spotlight-lit circular floor, and
 pulls a card off the wall — it lifts out, comes forward, and opens as a
@@ -18,7 +18,7 @@ infinite void tunnel, no horizontal card carousel) — the defining features
 are the cylindrical card wall, the floor at the end, and the pull-a-card
 interaction.
 
-The films come from https://zeppyclown.github.io/leon-vasari-shelf/. Every film must be real, with its real
+The films come from https://zeppyclown.github.io/victor-bookshelf/. Every film must be real, with its real
 title, year, and link. NEVER invent a film title, year, or URL. Unknown → `null` with
 `"todo"` flag — never guess.
 
@@ -61,14 +61,14 @@ That is the whole product: fly, arrive, pull.
 
 ```json
 {
-  "owner": "Leon Vasari",
-  "siteName": "Leon Vasari — Filmography",
-  "shelfUrl": "https://zeppyclown.github.io/leon-vasari-shelf/",
+  "owner": "Victor Chua",
+  "siteName": "Victor Chua — Filmography",
+  "shelfUrl": "https://zeppyclown.github.io/victor-bookshelf/",
   "films": [
     {
       "id": "film-01", "title": "Film Title", "year": 2025, "category": "Short Film",
       "poster": "posters/film-01.jpg",
-      "url": "https://zeppyclown.github.io/leon-vasari-shelf/#film-01",
+      "url": "https://zeppyclown.github.io/victor-bookshelf/#film-01",
       "blurb": "One line, max 140 characters.", "accent": "#d9a441"
     }
   ]
@@ -130,11 +130,11 @@ Units are metres-ish. Camera FOV 55, near 0.1, far 120.
 - **Deep link:** `#film-03` → jump progress to 0.8 instantly on load and pull that film. Selecting updates hash via replaceState.
 
 ## 7. HUD and chrome (DOM)
-- **Top-left:** "LEON VASARI" display serif 20px; click → progress 0.
+- **Top-left:** "VICTOR CHUA" display serif 20px; click → progress 0.
 - **Top-right:** "Index" and "Sound" toggle ("Sound on"/"Sound off", off by default). WebAudio: 55Hz sine + filtered brown noise, very low gain, no file. Hide if WebAudio unavailable.
 - **Bottom-right:** chapter caption — counter mono 12px dim, headline display serif italic clamp(28px..44px), caption line 13px dim. Exact copy from §5.
 - **Index panel:** from right, 420px, full height, black glass, hairline left border. Number, title, year, category. Pulled film highlighted in accent. Row click → (progress 0.8 if not at floor) → pull it. Esc/× closes. `I` toggles.
-- **Intro overlay:** first visit: "LEON VASARI" large serif, "Filmography" small caps, "Scroll to fly through the films. At the floor, pull one off the wall." + "Enter" button. sessionStorage once per session. Focus to button, back to stage on close. Scene renders behind, dimmed.
+- **Intro overlay:** first visit: "VICTOR CHUA" large serif, "Filmography" small caps, "Scroll to fly through the films. At the floor, pull one off the wall." + "Enter" button. sessionStorage once per session. Focus to button, back to stage on close. Scene renders behind, dimmed.
 - **Bottom-left (chapter 03 only):** "Click a card to pull it off the wall — ← → to browse", 12px dim.
 
 ## 8. Styling

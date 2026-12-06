@@ -1,7 +1,7 @@
 {
-  "owner": "Leon Vasari",
-  "siteName": "Leon Vasari — Filmography",
-  "shelfUrl": "https://zeppyclown.github.io/leon-vasari-shelf/",
+  "owner": "Victor Chua",
+  "siteName": "Victor Chua — Filmography",
+  "shelfUrl": "https://zeppyclown.github.io/victor-bookshelf/",
   "contact": null,
   "todo": "confirm contact: the shelf footer only has placeholder FB / TW links (href=\"#\"), no real contact url or mailto",
   "films": [
@@ -11,7 +11,7 @@
       "year": 1958,
       "category": "Drama",
       "poster": "posters/film-01.jpg",
-      "url": "https://zeppyclown.github.io/leon-vasari-shelf/",
+      "url": "https://zeppyclown.github.io/victor-bookshelf/",
       "blurb": "A schoolteacher returns to the mountain village that exiled her father, and finds the valley has kept every one of its secrets.",
       "accent": "#d9a441",
       "todo": "confirm link: the shelf has no per-film deep link or hash routing, so url is the shelf home page"
@@ -22,7 +22,7 @@
       "year": 1962,
       "category": "Romance",
       "poster": "posters/film-02.jpg",
-      "url": "https://zeppyclown.github.io/leon-vasari-shelf/",
+      "url": "https://zeppyclown.github.io/victor-bookshelf/",
       "blurb": "Over one long evening in a harbour town, a widow and a stranger trade small lies until the light runs out.",
       "accent": "#d9a441",
       "todo": "confirm link: the shelf has no per-film deep link or hash routing, so url is the shelf home page"
@@ -33,7 +33,7 @@
       "year": 1964,
       "category": "Drama",
       "poster": "posters/film-03.jpg",
-      "url": "https://zeppyclown.github.io/leon-vasari-shelf/",
+      "url": "https://zeppyclown.github.io/victor-bookshelf/",
       "blurb": "Two brothers drag a salt barge downriver to a city that no longer wants anything they carry.",
       "accent": "#d9a441",
       "todo": "confirm link: the shelf has no per-film deep link or hash routing, so url is the shelf home page"
@@ -44,7 +44,7 @@
       "year": 1966,
       "category": "Drama",
       "poster": "posters/film-04.jpg",
-      "url": "https://zeppyclown.github.io/leon-vasari-shelf/",
+      "url": "https://zeppyclown.github.io/victor-bookshelf/",
       "blurb": "The summer before the dam floods their village, three friends set fire to everything they cannot take with them.",
       "accent": "#d9a441",
       "todo": "confirm link: the shelf has no per-film deep link or hash routing, so url is the shelf home page"
@@ -55,7 +55,7 @@
       "year": 1969,
       "category": "Mystery",
       "poster": "posters/film-05.jpg",
-      "url": "https://zeppyclown.github.io/leon-vasari-shelf/",
+      "url": "https://zeppyclown.github.io/victor-bookshelf/",
       "blurb": "A surveyor mapping a forest road keeps finding the same footprints, always one day ahead of him.",
       "accent": "#d9a441",
       "todo": "confirm link: the shelf has no per-film deep link or hash routing, so url is the shelf home page"
@@ -66,7 +66,7 @@
       "year": 1971,
       "category": "Western",
       "poster": "posters/film-06.jpg",
-      "url": "https://zeppyclown.github.io/leon-vasari-shelf/",
+      "url": "https://zeppyclown.github.io/victor-bookshelf/",
       "blurb": "A rider crosses a white desert to settle an old debt, and learns too late who sent him.",
       "accent": "#d9a441",
       "todo": "confirm link: the shelf has no per-film deep link or hash routing, so url is the shelf home page"
@@ -77,7 +77,7 @@
       "year": 1973,
       "category": "Thriller",
       "poster": "posters/film-07.jpg",
-      "url": "https://zeppyclown.github.io/leon-vasari-shelf/",
+      "url": "https://zeppyclown.github.io/victor-bookshelf/",
       "blurb": "A night watchman begins to suspect that the building he guards has started watching him back.",
       "accent": "#d9a441",
       "todo": "confirm link: the shelf has no per-film deep link or hash routing, so url is the shelf home page"
@@ -88,7 +88,7 @@
       "year": 1975,
       "category": "Drama",
       "poster": "posters/film-08.jpg",
-      "url": "https://zeppyclown.github.io/leon-vasari-shelf/",
+      "url": "https://zeppyclown.github.io/victor-bookshelf/",
       "blurb": "When the birds stop singing over a frontier town, the mayor’s daughter is the only one who goes looking for the reason.",
       "accent": "#d9a441",
       "todo": "confirm link: the shelf has no per-film deep link or hash routing, so url is the shelf home page"
@@ -99,7 +99,7 @@
       "year": 1978,
       "category": "Drama",
       "poster": "posters/film-09.jpg",
-      "url": "https://zeppyclown.github.io/leon-vasari-shelf/",
+      "url": "https://zeppyclown.github.io/victor-bookshelf/",
       "blurb": "A lighthouse keeper and his son wait out a three-day storm with a shipwrecked sailor who will not give his name.",
       "accent": "#d9a441",
       "todo": "confirm link: the shelf has no per-film deep link or hash routing, so url is the shelf home page"
@@ -110,7 +110,7 @@
       "year": 1981,
       "category": "Drama",
       "poster": "posters/film-10.jpg",
-      "url": "https://zeppyclown.github.io/leon-vasari-shelf/",
+      "url": "https://zeppyclown.github.io/victor-bookshelf/",
       "blurb": "A fisherman’s wife counts the tides on the harbour wall while her husband’s boat fails to come home.",
       "accent": "#d9a441",
       "todo": "confirm link: the shelf has no per-film deep link or hash routing, so url is the shelf home page"
@@ -121,7 +121,7 @@
       "year": 1985,
       "category": "Comedy",
       "poster": "posters/film-11.jpg",
-      "url": "https://zeppyclown.github.io/leon-vasari-shelf/",
+      "url": "https://zeppyclown.github.io/victor-bookshelf/",
       "blurb": "Two neighbours fight a silent war over a garden wall for thirty years, and neither will say how it began.",
       "accent": "#d9a441",
       "todo": "confirm link: the shelf has no per-film deep link or hash routing, so url is the shelf home page"
@@ -132,7 +132,7 @@
       "year": 1989,
       "category": "Thriller",
       "poster": "posters/film-12.jpg",
-      "url": "https://zeppyclown.github.io/leon-vasari-shelf/",
+      "url": "https://zeppyclown.github.io/victor-bookshelf/",
       "blurb": "A projectionist follows a reel of unknown film through the corridors of a cinema on its final night.",
       "accent": "#d9a441",
       "todo": "confirm link: the shelf has no per-film deep link or hash routing, so url is the shelf home page"

@@ -1,9 +1,9 @@
 {
-  "name": "leon-vasari-tunnel",
+  "name": "victor-tunnel",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Leon Vasari card-tunnel portfolio (static site)",
+  "description": "Victor Chua card-tunnel portfolio (static site)",
   "scripts": {
     "serve": "npx --yes http-server -c-1 -p 8080 ."
   },

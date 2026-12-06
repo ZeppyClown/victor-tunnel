@@ -1,4 +1,4 @@
-# Leon Vasari — card tunnel
+# Victor Chua — card tunnel
 
 A static portfolio site: a 3D tunnel of film-poster cards (Three.js + GSAP ScrollTrigger).
 Scroll to **fly** down the card-lined cylinder, **arrive** on a lit floor, then **pull** a card
@@ -42,4 +42,4 @@ To refresh after `npm update`, re-copy the files from `node_modules/three/build/
 ## Deploy
 
 Push to `main`; GitHub Pages serves the repo root at
-https://zeppyclown.github.io/leon-vasari-tunnel/
+https://zeppyclown.github.io/victor-tunnel/
