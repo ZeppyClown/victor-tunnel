@@ -47,7 +47,7 @@ the user recorded; key frames: /tmp/lv-ref/keys.jpg and /tmp/lv-ref/csheet.jpg (
 { "owner": "Victor Chua", "siteName": "Victor Chua — Selected work",
   "contact": { "email": "…", "github": "…", "linkedin": "…" }, "mainSite": "https://zeppyclown.github.io/",
   "projects": [ { "id": "bookshelf", "title": "…", "year": 2026, "category": "…", "blurb": "…",
-                  "poster": "posters/bookshelf.jpg", "url": "… or null", "live": "… or null",
+                  "poster": "posters/bookshelf.webp", "url": "… or null", "live": "… or null",
                   "links": [{ "label": "…", "url": "…" }], "accent": "#d9a441" } ] }
 ```
 `main.js` passes `data.projects` to `createScene({ films: … })` — the scene API keeps the name `films`.

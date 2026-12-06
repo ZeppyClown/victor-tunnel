@@ -324,17 +324,76 @@ function makeFigure() {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
-  const coat = new THREE.MeshStandardMaterial({ color: 0x1c1c1f, roughness: 0.92 });
-  const trousers = new THREE.MeshStandardMaterial({ color: 0x111114, roughness: 0.95 });
-  const shoes = new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 0.7 });
-  const hair = new THREE.MeshStandardMaterial({ color: 0x221d1a, roughness: 1 });
-  const skin = new THREE.MeshStandardMaterial({ color: 0x6e5647, roughness: 0.9 });
-  const meshes = [];
 
-  function part(parent, geometry, material, x, y, z, sx = 1, sy = 1, sz = 1) {
+  // One shared, vertex-coloured Lambert material: the coat/trousers/hair/skin
+  // are all very rough, so PBR specular was invisible and cost a heavier
+  // shader. Colours are baked per vertex, which lets each rigid piece of the
+  // figure (everything that moves together) collapse into a single mesh.
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const COAT = new THREE.Color(0x1c1c1f);
+  const TROUSERS = new THREE.Color(0x111114);
+  const SHOES = new THREE.Color(0x0a0a0a);
+  const HAIR = new THREE.Color(0x221d1a);
+  const SKIN = new THREE.Color(0x6e5647);
+  const meshes = [];
+  const matrix = new THREE.Matrix4();
+  const normalMatrix = new THREE.Matrix3();
+  const euler = new THREE.Euler();
+  const scaleVec = new THREE.Vector3();
+  const vec = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+
+  /** A primitive baked into a rigid piece: geometry, colour, offset, scale. */
+  function prim(geometry, color, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0) {
+    return { geometry, color, x, y, z, sx, sy, sz, rx };
+  }
+
+  /** Merge primitives into one indexed, vertex-coloured BufferGeometry. */
+  function bake(prims) {
+    let vertexCount = 0;
+    let indexCount = 0;
+    for (const { geometry } of prims) {
+      vertexCount += geometry.attributes.position.count;
+      indexCount += geometry.index.count;
+    }
+    const position = new Float32Array(vertexCount * 3);
+    const normal = new Float32Array(vertexCount * 3);
+    const color = new Float32Array(vertexCount * 3);
+    const index = vertexCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
+    let v = 0;
+    let i = 0;
+    for (const p of prims) {
+      matrix.compose(
+        vec.set(p.x, p.y, p.z),
+        quat.setFromEuler(euler.set(p.rx, 0, 0)),
+        scaleVec.set(p.sx, p.sy, p.sz),
+      );
+      normalMatrix.getNormalMatrix(matrix);
+      const pos = p.geometry.attributes.position;
+      const nor = p.geometry.attributes.normal;
+      for (let k = 0; k < pos.count; k++, v++) {
+        vec.fromBufferAttribute(pos, k).applyMatrix4(matrix);
+        position.set([vec.x, vec.y, vec.z], v * 3);
+        vec.fromBufferAttribute(nor, k).applyMatrix3(normalMatrix).normalize();
+        normal.set([vec.x, vec.y, vec.z], v * 3);
+        color.set([p.color.r, p.color.g, p.color.b], v * 3);
+      }
+      const base = v - pos.count;
+      for (let k = 0; k < p.geometry.index.count; k++) index[i++] = base + p.geometry.index.getX(k);
+    }
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute("position", new THREE.BufferAttribute(position, 3));
+    merged.setAttribute("normal", new THREE.BufferAttribute(normal, 3));
+    merged.setAttribute("color", new THREE.BufferAttribute(color, 3));
+    merged.setIndex(new THREE.BufferAttribute(index, 1));
+    merged.computeBoundingSphere();
+    merged.computeBoundingBox();
+    return merged;
+  }
+
+  function piece(parent, geometry, x = 0, y = 0, z = 0) {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(x, y, z);
-    mesh.scale.set(sx, sy, sz);
     mesh.castShadow = true;
     parent.add(mesh);
     meshes.push(mesh);
@@ -348,30 +407,56 @@ function makeFigure() {
     return group;
   }
 
-  // Coat skirt, chest and collar.
-  part(body, new THREE.CylinderGeometry(0.215, 0.285, 0.74, 14), coat, 0, 1.02, 0, 1, 1, 0.68);
-  const chest = part(body, new THREE.CapsuleGeometry(0.19, 0.2, 4, 12), coat, 0, 1.3, 0, 1.16, 1, 0.66);
-  part(body, new THREE.CylinderGeometry(0.075, 0.095, 0.12, 10), coat, 0, 1.53, -0.005);
+  // Base primitives. Shared between the left and right limbs.
+  const cylinder = (top, bottom, height, radial) => new THREE.CylinderGeometry(top, bottom, height, radial);
+  const capsule = (radius, length, caps, radial) => new THREE.CapsuleGeometry(radius, length, caps, radial);
+  const sphere = (radius, w, h) => new THREE.SphereGeometry(radius, w, h);
 
+  // Coat skirt + collar are static relative to the body: one mesh. The chest
+  // stays separate because it breathes (scale.y).
+  const skirt = cylinder(0.215, 0.285, 0.74, 14);
+  const collar = cylinder(0.075, 0.095, 0.12, 10);
+  piece(body, bake([
+    prim(skirt, COAT, 0, 1.02, 0, 1, 1, 0.68),
+    prim(collar, COAT, 0, 1.53, -0.005),
+  ]));
+  const chestGeometry = capsule(0.19, 0.2, 4, 12);
+  const chest = piece(body, bake([prim(chestGeometry, COAT, 0, 0, 0, 1.16, 1, 0.66)]), 0, 1.3, 0);
+
+  // Head: skin and hair as one mesh.
   const headPivot = pivot(body, 0, 1.57, 0);
   headPivot.rotation.order = "YXZ";
-  part(headPivot, new THREE.SphereGeometry(0.108, 16, 12), skin, 0, 0.11, 0.012, 0.92, 1.08, 1);
-  part(headPivot, new THREE.SphereGeometry(0.117, 16, 12), hair, 0, 0.132, -0.018, 0.96, 1, 1.02);
+  piece(headPivot, bake([
+    prim(sphere(0.108, 16, 10), SKIN, 0, 0.11, 0.012, 0.92, 1.08, 1),
+    prim(sphere(0.117, 16, 10), HAIR, 0, 0.132, -0.018, 0.96, 1, 1.02),
+  ]));
+
+  // Limb pieces are identical left/right, so their geometry is built once.
+  const thighGeometry = bake([prim(cylinder(0.086, 0.07, 0.46, 10), TROUSERS, 0, -0.23, 0)]);
+  const shinGeometry = bake([
+    prim(cylinder(0.068, 0.055, 0.42, 10), TROUSERS, 0, -0.21, 0),
+    // Rounded shoe (a flattened capsule laid along +z) instead of a hard box.
+    // Scale applies before the rotation, so z here is the shoe's height.
+    prim(capsule(0.05, 0.14, 2, 8), SHOES, 0, -0.439, 0.055, 1.1, 1, 0.72, Math.PI / 2),
+  ]);
+  const upperArmGeometry = bake([prim(capsule(0.062, 0.24, 4, 10), COAT, 0, -0.17, 0)]);
+  const foreArmGeometry = bake([
+    prim(capsule(0.054, 0.21, 4, 10), COAT, 0, -0.14, 0),
+    prim(sphere(0.048, 8, 6), SKIN, 0, -0.31, 0.01),
+  ]);
 
   const limbs = [];
   for (const side of [-1, 1]) {
     const hip = pivot(body, side * 0.1, 0.935, 0);
-    part(hip, new THREE.CylinderGeometry(0.086, 0.07, 0.46, 10), trousers, 0, -0.23, 0);
+    piece(hip, thighGeometry);
     const knee = pivot(hip, 0, -0.46, 0);
-    part(knee, new THREE.CylinderGeometry(0.068, 0.055, 0.42, 10), trousers, 0, -0.21, 0);
-    part(knee, new THREE.BoxGeometry(0.11, 0.07, 0.26), shoes, 0, -0.44, 0.055);
+    piece(knee, shinGeometry);
 
     const shoulder = pivot(body, side * 0.235, 1.41, 0);
     shoulder.rotation.z = side * 0.06;
-    part(shoulder, new THREE.CapsuleGeometry(0.062, 0.24, 4, 10), coat, 0, -0.17, 0);
+    piece(shoulder, upperArmGeometry);
     const elbow = pivot(shoulder, 0, -0.33, 0);
-    part(elbow, new THREE.CapsuleGeometry(0.054, 0.21, 4, 10), coat, 0, -0.14, 0);
-    part(elbow, new THREE.SphereGeometry(0.048, 10, 8), skin, 0, -0.31, 0.01);
+    piece(elbow, foreArmGeometry);
     limbs.push({ hip, knee, shoulder, elbow });
   }
 
@@ -381,9 +466,9 @@ function makeFigure() {
 // ---------------------------------------------------------------------------
 
 export function createScene({ canvas, films, reducedMotion, isTouch }) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.VSMShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   // The figure is the only caster: refresh its shadow only when it moves.
   renderer.shadowMap.autoUpdate = false;
 
@@ -402,13 +487,13 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
   spot.position.set(5.5, 14, 3.5);
   spot.target.position.set(0.3, 0, -3.4);
   spot.castShadow = true;
-  spot.shadow.mapSize.set(1024, 1024);
+  const shadowSize = isTouch ? 512 : 1024;
+  spot.shadow.mapSize.set(shadowSize, shadowSize);
   spot.shadow.focus = 1;
   spot.shadow.camera.near = 6;
   spot.shadow.camera.far = 30;
   spot.shadow.bias = -0.0005;
   spot.shadow.radius = 4;
-  spot.shadow.blurSamples = 12;
   spot.shadow.intensity = 0.9;
   const ambient = new THREE.AmbientLight(0x22222a, 0.5);
   const figure = makeFigure();
@@ -447,6 +532,17 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
 
   function buildCards() {
     const assignment = assignProjects(slots.map(({ position }) => position), films.length);
+    // The wall is static. Keep a batch per poster and use the individual
+    // meshes only for picking and for cards that are pulled out.
+    const counts = films.map(() => 0);
+    for (const index of assignment) counts[index]++;
+    textureEntries.forEach((entry, index) => {
+      if (!counts[index]) return;
+      entry.batch = new THREE.InstancedMesh(faceGeometry, entry.material, counts[index]);
+      entry.batch.frustumCulled = false;
+      scene.add(entry.batch);
+    });
+    const nextInstance = films.map(() => 0);
     slots.forEach(({ position, quaternion, scale }, slot) => {
       const filmIndex = assignment[slot];
       const mesh = new THREE.Group();
@@ -455,10 +551,14 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
       mesh.scale.setScalar(scale);
       const face = new THREE.Mesh(faceGeometry, textureEntries[filmIndex].material);
       face.matrixAutoUpdate = false;
+      face.visible = false;
       mesh.add(face);
       scene.add(mesh);
+      mesh.updateMatrixWorld(true);
+      const instance = nextInstance[filmIndex]++;
+      textureEntries[filmIndex].batch.setMatrixAt(instance, mesh.matrixWorld);
       const card = {
-        mesh, film: films[filmIndex], filmIndex, slot,
+        mesh, face, instance, homeMatrix: mesh.matrixWorld.clone(), film: films[filmIndex], filmIndex, slot,
         home: { position: mesh.position.clone(), quaternion: mesh.quaternion.clone(), scale: mesh.scale.clone() },
       };
       cards.push(card);
@@ -533,6 +633,18 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
   }
   buildCards();
 
+  const hiddenInstance = new THREE.Matrix4().makeScale(0, 0, 0);
+  const liftedCards = new Set();
+  function setCardLifted(card, lifted) {
+    const { batch } = textureEntries[card.filmIndex];
+    batch.setMatrixAt(card.instance, lifted ? hiddenInstance : card.homeMatrix);
+    batch.instanceMatrix.needsUpdate = true;
+    card.face.visible = lifted;
+    if (lifted) liftedCards.add(card);
+    else liftedCards.delete(card);
+    invalidate();
+  }
+
   const hoverOverlay = new THREE.Mesh(faceGeometry, new THREE.MeshBasicMaterial({
     color: 0xffffff, transparent: true, opacity: 0, depthWrite: false,
   }));
@@ -552,6 +664,7 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
    * `exceptCard` is accepted for the contract but not needed.
    */
   function setDim(amount) {
+    invalidate();
     wallBrightness = lerp(1, 0.35, clamp(amount, 0, 1));
     for (const { material } of textureEntries) tintMaterial(material, wallBrightness);
   }
@@ -582,6 +695,7 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
       entry.material.map = texture;
       entry.material.needsUpdate = true;
       tintMaterial(entry.material, wallBrightness);
+      invalidate();
     }
 
     function fallback() {
@@ -624,6 +738,10 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
   let mobile = false;
   let baseFov = 55;
   let lastTime;
+  let pendingFrame = 0;
+  function invalidate() {
+    if (!disposed && !pendingFrame) pendingFrame = requestAnimationFrame(frame);
+  }
   let fpsTime = 0;
   let fpsFrames = 0;
   const shadowPose = { x: NaN, z: NaN, phase: NaN, head: NaN, amp: NaN };
@@ -641,9 +759,10 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
   }
 
   function setProgress(p) {
-    progress = reducedMotion ? 1 : clamp(p, 0, 1);
+    const next = reducedMotion ? 1 : clamp(p, 0, 1);
+    if (next !== progress) invalidate();
+    progress = next;
     positionCamera(camera, progress, offsetX, offsetY, clamp(velocity * -0.016, -0.01, 0.01));
-    updateFigure(lastTime ?? 0, 0);
     if (!texturesToRequest) return;
     for (const card of cards) {
       if (card.home.position.distanceToSquared(camera.position) <= 45 ** 2) ensureTexture(card);
@@ -651,7 +770,7 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
     }
   }
 
-  function updateFigure(time, dt) {
+  function updateFigure(dt) {
     scene.fog.density = lerp(FOG_TUNNEL, FOG_ROOM, smoothstep(progress, 0.42, 0.6));
 
     const { t, fraction } = walkAt(progress);
@@ -678,9 +797,9 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
     body.rotation.x = 0.05 * amp;
     body.rotation.y = 0.07 * amp * sinPhase;
 
-    // Idle breathing once the figure stands still.
+    // Tie the subtle body movement to scroll so a resting scene can sleep.
     const idle = reducedMotion ? 0 : 1 - amp;
-    const breath = Math.sin((time * Math.PI * 2) / 4);
+    const breath = Math.sin(travelled);
     body.rotation.z = 0.01 * idle * breath;
     figure.chest.scale.y = 1 + 0.015 * idle * breath;
 
@@ -716,6 +835,8 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
   }
 
   function setHovered(card) {
+    if (hovered === card) return;
+    invalidate();
     hovered = card;
     if (card && hoverOverlay.parent !== card.mesh) {
       hoverOverlay.material.opacity = 0;
@@ -736,7 +857,7 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
   function raycastCard(clientX, clientY) {
     setPointer(clientX, clientY);
     // The pull tween can move a card between renders.
-    for (const card of cards) card.mesh.updateWorldMatrix(false, true);
+    for (const card of liftedCards) card.mesh.updateWorldMatrix(false, true);
     hits.length = 0;
     raycaster.intersectObjects(faces, false, hits);
     if (!hits.length) return null;
@@ -842,15 +963,18 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
   function setParallaxEnabled(enabled) {
     parallaxEnabled = enabled && !isTouch && !reducedMotion;
     if (!parallaxEnabled) pointerAim.set(0, 0);
+    invalidate();
   }
 
   function handlePointer(event) {
     if (!parallaxEnabled || event.pointerType === "touch") return;
+    invalidate();
     pointerAim.set(event.clientX / window.innerWidth * 2 - 1, 1 - event.clientY / window.innerHeight * 2);
   }
 
   function resetPointer() {
     pointerAim.set(0, 0);
+    invalidate();
   }
 
   function resize() {
@@ -863,20 +987,27 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
     restingCamera.updateProjectionMatrix();
     positionCamera(restingCamera, 1, 0, 0, 0);
     positionCamera(camera, progress, offsetX, offsetY, 0);
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const pixelBudget = isTouch ? 850_000 : 2_100_000;
+    const ratio = Math.min(window.devicePixelRatio || 1, isTouch ? 1.5 : 1.75,
+      Math.sqrt(pixelBudget / Math.max(1, width * height)));
+    renderer.setDrawingBufferSize(width, height, ratio);
+    invalidate();
   }
 
   function frame(timestamp) {
+    pendingFrame = 0;
     const time = timestamp / 1000;
-    const elapsed = lastTime === undefined ? 0 : time - lastTime;
+    const elapsed = lastTime === undefined ? 1 / 60 : time - lastTime;
     const dt = Math.min(elapsed, 0.05);
+    const oldHeadX = figure.headPivot.rotation.x;
+    const oldHeadY = figure.headPivot.rotation.y;
     lastTime = time;
     fpsTime += elapsed;
     fpsFrames += elapsed > 0 ? 1 : 0;
     if (fpsTime >= 0.5) {
       debug.fps = Math.round(fpsFrames / fpsTime);
-      debug.drawCalls = renderer.info.render.calls;
       fpsTime = fpsFrames = 0;
     }
 
@@ -894,14 +1025,34 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
     }
     previousProgress = progress;
 
-    updateFigure(time, dt);
+    updateFigure(dt);
     for (const cb of frameHooks) cb(dt);
     renderer.render(scene, camera);
+    debug.drawCalls = renderer.info.render.calls;
+    const hoverTarget = hovered ? 0.16 : 0;
+    const cameraMoving = Math.abs(velocity) > 0.001 ||
+      Math.abs(offsetX + pointerAim.x * 0.06) > 0.0001 ||
+      Math.abs(offsetY - pointerAim.y * 0.035) > 0.0001;
+    const hoverMoving = hoverOverlay.parent && Math.abs(hoverOverlay.material.opacity - hoverTarget) > 0.001;
+    const headMoving = Math.abs(figure.headPivot.rotation.x - oldHeadX) > 0.0001 ||
+      Math.abs(figure.headPivot.rotation.y - oldHeadY) > 0.0001;
+    if (!reducedMotion && (cameraMoving || hoverMoving || headMoving)) invalidate();
+    if (!pendingFrame) {
+      lastTime = undefined;
+      fpsTime = fpsFrames = 0;
+    }
+  }
+
+  function restoreContext() {
+    renderer.shadowMap.needsUpdate = true;
+    invalidate();
   }
 
   function dispose() {
     disposed = true;
-    renderer.setAnimationLoop(null);
+    cancelAnimationFrame(pendingFrame);
+    canvas.removeEventListener("webglcontextrestored", restoreContext);
+    for (const { batch } of textureEntries) batch?.dispose();
     window.removeEventListener("resize", resize);
     window.removeEventListener("pointermove", handlePointer);
     document.documentElement.removeEventListener("pointerleave", resetPointer);
@@ -924,6 +1075,7 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
   }
 
   debug.fps = 0;
+  canvas.addEventListener("webglcontextrestored", restoreContext);
   window.addEventListener("resize", resize);
   if (!isTouch && !reducedMotion) {
     window.addEventListener("pointermove", handlePointer);
@@ -931,11 +1083,11 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
   }
   resize();
   setProgress(progress);
-  renderer.setAnimationLoop(frame);
 
   return {
-    renderer, scene, camera, cards, setProgress, raycastCard, setHovered, setDim,
+    renderer, scene, camera, cards, invalidate, setCardLifted, setProgress, raycastCard, setHovered, setDim,
     figureLookAt(target) {
+      invalidate();
       aimingHead = target != null;
       if (target) headTarget.copy(target);
     },

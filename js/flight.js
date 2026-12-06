@@ -36,7 +36,7 @@ export function createFlight({ sceneApi, trackEl, reducedMotion, onChapterChange
       trigger: trackEl,
       start: "top top",
       end: "bottom bottom",
-      scrub: 1,
+      scrub: 0.45,
       animation,
     });
   }

@@ -141,6 +141,7 @@ export function createPull({ sceneApi, flight, films, reducedMotion, onOpen = ()
     });
     rec = { card, parts, box, face, opacity: 1 };
     lifts.set(card, rec);
+    sceneApi.setCardLifted(card, true);
     syncLift(rec);
     return rec;
   }
@@ -175,6 +176,7 @@ export function createPull({ sceneApi, flight, films, reducedMotion, onOpen = ()
     card.mesh.position.copy(card.home.position);
     card.mesh.quaternion.copy(card.home.quaternion);
     card.mesh.scale.copy(card.home.scale);
+    sceneApi.setCardLifted(card, false);
     sceneApi.setDim(dim.value, state.phase === "closed" ? null : state.card);
   }
 
@@ -585,6 +587,7 @@ export function createPull({ sceneApi, flight, films, reducedMotion, onOpen = ()
 
   function run(tl, onDone) {
     state.timeline = tl;
+    tl.eventCallback("onUpdate", sceneApi.invalidate);
     tl.eventCallback("onComplete", () => {
       state.timeline = null;
       onDone?.();

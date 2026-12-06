@@ -16,7 +16,7 @@ via `file://` will not work (ES modules and the import map are blocked).
 ## Add a project
 
 1. Add an entry to `data/projects.json` (`live` = a URL that can be shown in an iframe, or `null`).
-2. Add its card image as `posters/<id>.jpg`, landscape 16:10 (1600×1000), `<id>` matching the entry's `id`.
+2. Add its card image as `posters/<id>.webp`, landscape 16:10 (1120×700), `<id>` matching the entry's `id`.
 3. Regenerate the no-JS fallback: `node scripts/build-noscript.mjs`
 
 ## Keyboard
