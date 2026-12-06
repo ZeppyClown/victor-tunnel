@@ -1,0 +1,13 @@
+Self-hosted fonts (latin subset, WOFF2), obtained from the @fontsource packages.
+All three families are licensed under the SIL Open Font License, Version 1.1
+(https://openfontlicense.org), which permits use, embedding and redistribution.
+
+- Space Grotesk — Copyright 2020 The Space Grotesk Project Authors
+  (https://github.com/floriankarsten/space-grotesk)
+- Inter — Copyright 2020 The Inter Project Authors
+  (https://github.com/rsms/inter)
+- Space Mono — Copyright 2016 Google Inc.
+  (https://github.com/googlefonts/spacemono)
+
+These fonts are licensed under the SIL Open Font License, Version 1.1. The full
+license text is available at https://openfontlicense.org/open-font-license-official-text/

@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Leon Vasari — Filmography</title>
+  <meta name="description" content="Leon Vasari — Filmography. Fly through a tunnel of films; click the one at the front to open it.">
+  <meta name="theme-color" content="#17141f">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2317141f'/%3E%3Crect x='9' y='7' width='14' height='18' rx='2.5' fill='none' stroke='%23a78bfa' stroke-width='2'/%3E%3C/svg%3E">
+
+  <script>
+    // Runs before first paint: flag JS support, skip the intro for returning
+    // visitors, and flag file:// (module scripts cannot load from disk).
+    (function (root) {
+      root.classList.remove("no-js");
+      root.classList.add("js");
+      try {
+        if (sessionStorage.getItem("lv-intro-seen")) root.classList.add("intro-seen");
+      } catch (e) {}
+      if (location.protocol === "file:") root.classList.add("boot-failed");
+    })(document.documentElement);
+  </script>
+
+  <script type="importmap">
+    { "imports": { "gsap": "./vendor/gsap/index.js" } }
+  </script>
+
+  <link rel="stylesheet" href="css/fonts.css">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="preload" href="fonts/space-grotesk-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/space-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+</head>
+<body>
+  <!-- The tunnel stage. js/tunnel.js appends div.tunnel into it. -->
+  <section class="spotlight" tabindex="-1"
+           aria-label="Film tunnel. Scroll or drag to fly through the films; click the card at the front to open it. Keyboard users: press I for the film index or L for the list view."></section>
+
+  <div class="vignette" aria-hidden="true"></div>
+
+  <!-- Fixed chrome. pointer-events: none except buttons and links. -->
+  <header class="hud">
+    <a class="hud-wordmark" href="./" aria-label="Leon Vasari — Filmography, back to the start">
+      <span class="hud-wordmark-name">Leon Vasari</span>
+      <span class="hud-wordmark-sub">Filmography</span>
+    </a>
+
+    <div class="hud-readout" aria-label="Film at the front of the tunnel">
+      <div class="hud-readout-row">
+        <p class="hud-film">
+          <span class="hud-film-title" data-hud-title>—</span>
+          <span class="hud-film-year" data-hud-year></span>
+        </p>
+        <p class="hud-counter" data-hud-counter aria-label="Film position">
+          <span data-hud-index>00</span><span class="hud-counter-sep">/</span><span data-hud-total>00</span>
+        </p>
+      </div>
+      <div class="hud-progress" aria-hidden="true"><span class="hud-progress-fill" data-hud-progress></span></div>
+    </div>
+
+    <nav class="hud-actions" aria-label="Views">
+      <button type="button" class="hud-btn" data-action="index"
+              aria-controls="film-index" aria-expanded="false" aria-keyshortcuts="I">
+        Index <kbd aria-hidden="true">I</kbd>
+      </button>
+      <button type="button" class="hud-btn hud-btn--list" data-action="list"
+              aria-controls="film-list" aria-expanded="false" aria-keyshortcuts="L">
+        List view <kbd aria-hidden="true">L</kbd>
+      </button>
+    </nav>
+  </header>
+
+  <footer class="site-footer">
+    <a class="footer-link" data-shelf-link href="https://zeppyclown.github.io/leon-vasari-shelf/" target="_blank" rel="noopener">View the shelf <span aria-hidden="true">↗</span></a>
+    <p class="footer-hint">
+      <span>Scroll to fly</span>
+      <span>Click the front card to open</span>
+      <span><kbd>↑</kbd> <kbd>↓</kbd> step</span>
+    </p>
+    <a class="footer-link" data-contact-link href="#" hidden>Contact</a>
+  </footer>
+
+  <div class="scrim" data-scrim aria-hidden="true"></div>
+
+  <!-- Film index: slide-in panel (desktop), overlay (tablet), bottom sheet (phone). -->
+  <aside class="index" id="film-index" role="dialog" aria-modal="true"
+         aria-labelledby="film-index-title" inert>
+    <div class="panel-grabber" aria-hidden="true"></div>
+    <div class="index-head">
+      <div>
+        <h2 class="panel-title" id="film-index-title">Index</h2>
+        <p class="panel-count" data-index-count></p>
+      </div>
+      <button type="button" class="panel-close" data-action="close-index">
+        Close <kbd aria-hidden="true">Esc</kbd>
+      </button>
+    </div>
+    <div class="index-filter">
+      <label class="visually-hidden" for="index-filter-input">Filter films</label>
+      <input class="index-filter-input" id="index-filter-input" type="search"
+             placeholder="Filter by title, year or role" autocomplete="off" spellcheck="false"
+             aria-controls="index-list" aria-keyshortcuts="/">
+      <kbd class="index-filter-kbd" aria-hidden="true">/</kbd>
+    </div>
+    <ul class="index-list" id="index-list" data-index-list></ul>
+    <p class="index-empty" data-index-empty hidden>No films match that filter.</p>
+    <div class="index-foot">
+      <button type="button" class="panel-link" data-action="list">Show as list view</button>
+      <p class="index-hint"><kbd>Esc</kbd> to close</p>
+    </div>
+  </aside>
+
+  <!-- List view: the accessible, plain-grid equivalent of the tunnel. -->
+  <section class="listview" id="film-list" role="dialog" aria-modal="true"
+           aria-labelledby="film-list-title" inert>
+    <div class="panel-grabber" aria-hidden="true"></div>
+    <div class="listview-head">
+      <div>
+        <h2 class="panel-title" id="film-list-title" tabindex="-1">All films</h2>
+        <p class="panel-count" data-list-count></p>
+      </div>
+      <button type="button" class="panel-close" data-action="close-list">
+        Back to the tunnel <kbd aria-hidden="true">Esc</kbd>
+      </button>
+    </div>
+    <ul class="listview-grid" data-list-grid></ul>
+  </section>
+
+  <!-- First-visit intro (once per session). -->
+  <div class="intro" role="dialog" aria-modal="true" aria-labelledby="intro-title" aria-describedby="intro-desc">
+    <div class="intro-inner">
+      <h1 class="intro-title" id="intro-title">Leon Vasari</h1>
+      <p class="intro-sub">Filmography</p>
+      <p class="intro-desc" id="intro-desc">Scroll to fly through the films. Click a card at the front to open it.</p>
+      <button type="button" class="intro-enter" data-action="enter">Enter the tunnel</button>
+      <p class="intro-alt">Prefer a plain list? Press <kbd>L</kbd> any time.</p>
+    </div>
+  </div>
+
+  <div class="tooltip" role="tooltip" aria-hidden="true" data-tooltip>
+    <p class="tooltip-text" data-tooltip-text></p>
+    <p class="tooltip-hint" data-tooltip-hint></p>
+  </div>
+
+  <p class="visually-hidden" aria-live="polite" data-announcer></p>
+
+  <!-- Shown when the films can't load (e.g. opened from disk via file://). -->
+  <div class="status" role="alert" data-status hidden>
+    <div class="status-inner">
+      <h2 class="status-title">The tunnel can’t load from here</h2>
+      <p class="status-body" data-status-body>This page has to be served over http(s). Opened straight from disk, the browser blocks the film list and the scripts.</p>
+      <p class="status-body">From this folder, run <code>npx http-server .</code> (or any static server) and open the address it prints.</p>
+      <a class="footer-link" href="https://zeppyclown.github.io/leon-vasari-shelf/" target="_blank" rel="noopener">Meanwhile, view the shelf <span aria-hidden="true">↗</span></a>
+    </div>
+  </div>
+
+  <noscript>
+    <main class="noscript">
+      <h1 class="noscript-title">Leon Vasari</h1>
+      <p class="noscript-sub">Filmography</p>
+      <!-- NOSCRIPT_FILMS:START — generated from data/films.json by `node scripts/build-noscript.mjs`. Do not edit by hand. -->
+      <ul class="noscript-list">
+        <li id="film-01">
+          <h2><a href="https://zeppyclown.github.io/leon-vasari-shelf/">The Silent Valley</a></h2>
+          <p class="noscript-meta">1958 · Writer &amp; Director</p>
+          <p>A schoolteacher returns to the mountain village that exiled her father, and finds the valley has kept every one of its secrets.</p>
+        </li>
+        <li id="film-02">
+          <h2><a href="https://zeppyclown.github.io/leon-vasari-shelf/">The Blue Hour</a></h2>
+          <p class="noscript-meta">1962 · Writer &amp; Director</p>
+          <p>Over one long evening in a harbour town, a widow and a stranger trade small lies until the light runs out.</p>
+        </li>
+        <li id="film-03">
+          <h2><a href="https://zeppyclown.github.io/leon-vasari-shelf/">River of Salt</a></h2>
+          <p class="noscript-meta">1964 · Writer &amp; Director</p>
+          <p>Two brothers drag a salt barge downriver to a city that no longer wants anything they carry.</p>
+        </li>
+        <li id="film-04">
+          <h2><a href="https://zeppyclown.github.io/leon-vasari-shelf/">The Last Summer</a></h2>
+          <p class="noscript-meta">1966 · Writer &amp; Director</p>
+          <p>The summer before the dam floods their village, three friends set fire to everything they cannot take with them.</p>
+        </li>
+        <li id="film-05">
+          <h2><a href="https://zeppyclown.github.io/leon-vasari-shelf/">The Green Road</a></h2>
+          <p class="noscript-meta">1969 · Writer &amp; Director</p>
+          <p>A surveyor mapping a forest road keeps finding the same footprints, always one day ahead of him.</p>
+        </li>
+        <li id="film-06">
+          <h2><a href="https://zeppyclown.github.io/leon-vasari-shelf/">Noon in Ashes</a></h2>
+          <p class="noscript-meta">1971 · Writer &amp; Director</p>
+          <p>A rider crosses a white desert to settle an old debt, and learns too late who sent him.</p>
+        </li>
+        <li id="film-07">
+          <h2><a href="https://zeppyclown.github.io/leon-vasari-shelf/">The Observer</a></h2>
+          <p class="noscript-meta">1973 · Writer &amp; Director</p>
+          <p>A night watchman begins to suspect that the building he guards has started watching him back.</p>
+        </li>
+        <li id="film-08">
+          <h2><a href="https://zeppyclown.github.io/leon-vasari-shelf/">The Fallen Birds</a></h2>
+          <p class="noscript-meta">1975 · Writer &amp; Director</p>
+          <p>When the birds stop singing over a frontier town, the mayor’s daughter is the only one who goes looking for the reason.</p>
+        </li>
+        <li id="film-09">
+          <h2><a href="https://zeppyclown.github.io/leon-vasari-shelf/">Light in the Storm</a></h2>
+          <p class="noscript-meta">1978 · Writer &amp; Director</p>
+          <p>A lighthouse keeper and his son wait out a three-day storm with a shipwrecked sailor who will not give his name.</p>
+        </li>
+        <li id="film-10">
+          <h2><a href="https://zeppyclown.github.io/leon-vasari-shelf/">The Long Tide</a></h2>
+          <p class="noscript-meta">1981 · Writer &amp; Director</p>
+          <p>A fisherman’s wife counts the tides on the harbour wall while her husband’s boat fails to come home.</p>
+        </li>
+        <li id="film-11">
+          <h2><a href="https://zeppyclown.github.io/leon-vasari-shelf/">A Quiet War</a></h2>
+          <p class="noscript-meta">1985 · Writer &amp; Director</p>
+          <p>Two neighbours fight a silent war over a garden wall for thirty years, and neither will say how it began.</p>
+        </li>
+        <li id="film-12">
+          <h2><a href="https://zeppyclown.github.io/leon-vasari-shelf/">Red Door</a></h2>
+          <p class="noscript-meta">1989 · Writer &amp; Director</p>
+          <p>A projectionist follows a reel of unknown film through the corridors of a cinema on its final night.</p>
+        </li>
+      </ul>
+      <!-- NOSCRIPT_FILMS:END -->
+      <p class="noscript-foot"><a href="https://zeppyclown.github.io/leon-vasari-shelf/">View the shelf ↗</a></p>
+    </main>
+  </noscript>
+
+  <script>
+    // file:// cannot run module scripts; show the static message immediately.
+    if (document.documentElement.classList.contains("boot-failed")) {
+      document.querySelector("[data-status]").hidden = false;
+    }
+  </script>
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
