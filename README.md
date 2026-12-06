@@ -1,8 +1,8 @@
-# Victor Chua — card tunnel
+# Victor Chua — card tunnel portfolio
 
-A static portfolio site: a 3D tunnel of film-poster cards (Three.js + GSAP ScrollTrigger).
+A static portfolio site: a 3D tunnel of project cards (Three.js + GSAP ScrollTrigger).
 Scroll to **fly** down the card-lined cylinder, **arrive** on a lit floor, then **pull** a card
-out of the wall to see the film's details. No bundler — plain ES modules with an import map.
+out of the wall to see the project (live sites open as live previews). No bundler — plain ES modules with an import map.
 
 ## Run locally
 
@@ -13,10 +13,10 @@ npm install && npm run serve
 Open http://localhost:8080. The site must be served over HTTP; opening `index.html`
 via `file://` will not work (ES modules and the import map are blocked).
 
-## Add a film
+## Add a project
 
-1. Add an entry to `data/films.json`.
-2. Add its poster as `posters/<id>.jpg` (`<id>` matches the entry's `id`).
+1. Add an entry to `data/projects.json` (`live` = a URL that can be shown in an iframe, or `null`).
+2. Add its card image as `posters/<id>.jpg`, landscape 16:10 (1600×1000), `<id>` matching the entry's `id`.
 3. Regenerate the no-JS fallback: `node scripts/build-noscript.mjs`
 
 ## Keyboard
@@ -24,7 +24,7 @@ via `file://` will not work (ES modules and the import map are blocked).
 | Key | Action |
 | --- | --- |
 | ArrowUp / ArrowDown | Fly forward / back |
-| ArrowLeft / ArrowRight | Browse previous / next film |
+| ArrowLeft / ArrowRight | Browse previous / next project |
 | Enter | Pull the card |
 | I | Open the index |
 | L | Open the list |

@@ -1,18 +1,19 @@
-// js/main.js — bootstrap (CONTRACT "js/ui.js + main.js").
-// films.json → createScene (WebGL) → createFlight → createPull → initUI.
+// js/main.js — bootstrap (CONTRACT "js/ui.js + main.js", SPEC-v3).
+// projects.json → createScene (WebGL) → createFlight → createPull → initUI.
+// The scene API keeps the name `films` for the project list.
 // The 3D modules are imported dynamically so any failure there still leaves
 // the plain list view working as the page.
 
 import { initUI, showLoadError, onChapterChange, pullCallbacks } from "./ui.js";
 
-const FILMS_URL = "data/films.json";
+const DATA_URL = "data/projects.json";
 const debug = (window.__tunnelDebug ??= {});
 debug.pulledFilm ??= null;
 
-async function loadFilms() {
+async function loadProjects() {
   let response;
   try {
-    response = await fetch(FILMS_URL, { cache: "no-cache" });
+    response = await fetch(DATA_URL, { cache: "no-cache" });
   } catch {
     throw new Error("the browser couldn’t reach it");
   }
@@ -23,13 +24,13 @@ async function loadFilms() {
   } catch {
     throw new Error("it isn’t valid JSON");
   }
-  const films = Array.isArray(data?.films)
-    ? data.films.filter((film) => film && typeof film.id === "string" && film.id)
+  const projects = Array.isArray(data?.projects)
+    ? data.projects.filter((p) => p && typeof p.id === "string" && p.id)
     : [];
-  if (!films.length) throw new Error("it contains no films");
-  // Unique by id (the counter and index count unique films).
+  if (!projects.length) throw new Error("it contains no projects");
+  // Unique by id (the counter and index count unique projects).
   const seen = new Set();
-  data.films = films.filter((film) => !seen.has(film.id) && seen.add(film.id));
+  data.projects = projects.filter((p) => !seen.has(p.id) && seen.add(p.id));
   return data;
 }
 
@@ -60,7 +61,7 @@ function withLock(flight) {
   };
 }
 
-async function build3d(films, reducedMotion, isTouch) {
+async function build3d(projects, reducedMotion, isTouch) {
   if (!webglAvailable()) return { error: "webgl" };
   let sceneApi = null;
   try {
@@ -69,14 +70,15 @@ async function build3d(films, reducedMotion, isTouch) {
       import("./flight.js"),
       import("./pull.js"),
     ]);
-    sceneApi = createScene({ canvas: document.getElementById("scene-canvas"), films, reducedMotion, isTouch });
+    sceneApi = createScene({ canvas: document.getElementById("scene-canvas"), films: projects, reducedMotion, isTouch });
     const flight = withLock(createFlight({
       sceneApi,
       trackEl: document.getElementById("scroll-track"),
       reducedMotion,
       onChapterChange,
     }));
-    const pull = createPull({ sceneApi, flight, films, reducedMotion, ...pullCallbacks });
+    const pull = createPull({ sceneApi, flight, films: projects, reducedMotion, ...pullCallbacks });
+    debug.live = () => pull.liveState(); // QA: the live iframe and the rect it is laid over
     return { sceneApi, flight, pull };
   } catch (error) {
     console.warn("[tunnel] 3D view could not start; showing the list instead.", error);
@@ -90,32 +92,34 @@ async function boot() {
 
   let data;
   try {
-    data = await loadFilms();
+    data = await loadProjects();
   } catch (error) {
-    console.warn(`[films] ${FILMS_URL} failed to load: ${error.message}`);
+    console.warn(`[projects] ${DATA_URL} failed to load: ${error.message}`);
     showLoadError(error);
     return;
   }
 
+  const site = { owner: data.owner, contact: data.contact ?? {}, mainSite: data.mainSite ?? null };
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const isTouch = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
 
   if ("scrollRestoration" in history) history.scrollRestoration = "manual";
-  if (!/^#film-/.test(location.hash)) window.scrollTo(0, 0);
+  if (location.hash.length <= 1) window.scrollTo(0, 0);
 
-  const result = await build3d(data.films, reducedMotion, isTouch);
+  const result = await build3d(data.projects, reducedMotion, isTouch);
   if (result.error) {
     initUI({
-      films: data.films,
+      films: data.projects,
+      site,
       mode: "list",
       note: result.error === "webgl"
-        ? "This browser can’t show the 3D tunnel, so here are the films as a list."
-        : "The 3D tunnel couldn’t start, so here are the films as a list.",
+        ? "This browser can’t show the 3D tunnel, so here is the work as a list."
+        : "The 3D tunnel couldn’t start, so here is the work as a list.",
     });
     return;
   }
 
-  initUI({ films: data.films, mode: "3d", reducedMotion, isTouch, ...result });
+  initUI({ films: data.projects, site, mode: "3d", reducedMotion, isTouch, ...result });
 }
 
 boot();

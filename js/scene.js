@@ -1,34 +1,243 @@
-// The flight turns across the floor toward the same tiled wall that lines
-// the tunnel. The last rings continue behind the floor's sightline.
+// js/scene.js — the 3D card tunnel (CONTRACT "js/scene.js", SPEC-v3 §2–§5).
+//
+// World layout (y up, units ≈ metres):
+// - The room is a bowl around the y axis: a lit floor disc of radius FLOOR_R
+//   at y = 0, ringed by rows of cards that start tilted back at the floor's
+//   edge and lean in over it near the top. The bowl has no roof.
+// - The tunnel is a curved half-pipe that feeds the bowl from +z. Its outer
+//   wall and ceiling are tiled; the floor and the inner side of the bend are
+//   open to the black void, so the vanishing point drifts to the right as
+//   the camera flies along it.
+// - The camera follows keyframed channels (monotone cubic per channel):
+//   tunnel flight → burst into the room → overhead → over the shoulder.
 import * as THREE from "three";
 
+const { clamp, damp, lerp, smoothstep, degToRad } = THREE.MathUtils;
+
 const VOID = 0x050505;
-const RADIUS = 14;
-const AXIS_Y = 2;
-const COLUMNS = 19;
-const ROWS = 18;
-const START_Z = -30;
-const ROW_PITCH = 3.775;
-const CARD_RADIUS = RADIUS - 0.22;
-const GAP = 0.16;
-const CARD_WIDTH = ROW_PITCH - GAP;
-// Width runs along Z, so posters face upright from the gallery floor.
-const CARD_HEIGHT = 2 * CARD_RADIUS * Math.tan(Math.PI / COLUMNS) - GAP;
-// The pull animation fits a lifted card using these local face dimensions.
-// Scale the group at home so the fit includes the larger wall footprint.
-const FACE_WIDTH = 2.2;
-const FACE_HEIGHT = 2.8;
-const FLOOR_RADIUS = 17;
-const ARRIVAL = 0.55;
+
+// Cards: landscape 16:10 faces with thin gaps. A card group is never scaled
+// non-uniformly, so a pulled card keeps the poster's aspect.
+const FACE_W = 3.2;
+const FACE_H = 2.0;
+const GAP = 0.12;
+
+// Room (bowl).
+const FLOOR_R = 11;
+// Row tilts from vertical: positive leans back (faces up), negative leans in.
+const BOWL_TILTS = [55, 35, 15, -3, -20, -34].map(degToRad);
+
+// Tunnel (curved half-pipe).
+const TUBE_R = 6.5;
+const TUBE_Y = 3.2;
+const BEND_R = 110;
+const TUNNEL_LEN = 70;
+const MOUTH_Z = 14.4;
+const ARC_LOW = degToRad(218); // lowest tiled angle on the outer wall
+const ARC_ROWS = 6;
+
+// Chapter 03 starts here (flight.js: chapters split at 0.55 / 0.75).
 const FLOOR = 0.75;
-const REST_Z = 22;
-const REST_Y = 1.6;
-const REST_YAW = Math.atan2(1, 0.16);
-const REST_PITCH = 0.17;
-const SPOT_INTENSITY = 900;
-const FLIGHT_FOG = 0.041;
-const GALLERY_FOG = 0.028;
-const { clamp, damp, lerp, smoothstep } = THREE.MathUtils;
+
+// Figure walk across the floor during chapter 02: from the right of the
+// floor diagonally toward the far wall, then a short turn to face it.
+const FIG_START = new THREE.Vector3(5.0, 0, -0.5);
+const FIG_REST = new THREE.Vector3(0.5, 0, -5.0);
+const WALK_FROM = 0.565;
+const WALK_TO = 0.745;
+const STRIDE = 1.3; // metres per gait cycle (two steps)
+
+// Room fog is light: wall cards at the resting distance keep their colours.
+const FOG_TUNNEL = 0.018;
+const FOG_ROOM = 0.006;
+const SPOT_INTENSITY = 1000;
+
+// Project-to-slot assignment (deterministic): neighbours never share a project.
+const ASSIGN_SEED = 0x5eed7;
+const NEIGHBOUR_DIST = 4.0; // centre distance of edge/diagonal neighbours (max ≈ 3.9)
+const ECHO_DIST = 9.5; // repeats closer than this are discouraged, more so when nearer
+
+// Camera in the tunnel: offset from the centreline and a yaw bias toward the
+// outer wall (puts the vanishing point right of centre, as in the reference).
+const CAM_S0 = 2;
+const CAM_S1 = TUNNEL_LEN - 3;
+const CAM_SIDE = -0.9;
+const CAM_Y = 2.6;
+const CAM_PITCH = -0.03;
+const CAM_BIAS = 0.4;
+const TUNNEL_P = 0.5;
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/** Walk progress at scroll progress p: t (time 0..1) and eased distance fraction. */
+function walkAt(p) {
+  const t = clamp((p - WALK_FROM) / (WALK_TO - WALK_FROM), 0, 1);
+  return { t, fraction: 0.5 - 0.5 * Math.cos(Math.PI * t) };
+}
+
+/** Where the figure stands at progress p (on the floor, y = 0). */
+function figureAt(p, out = new THREE.Vector3()) {
+  return out.lerpVectors(FIG_START, FIG_REST, walkAt(p).fraction);
+}
+
+/**
+ * Camera key [p, x, y, z, yaw, pitch, fovScale] looking at `target` from
+ * `distance` away, heading `yaw` (0 looks down -z, + turns left), `down`
+ * radians below the horizon.
+ */
+function lookKey(p, target, yaw, down, distance, fovScale = 1) {
+  const back = distance * Math.cos(down);
+  return [p, target.x + Math.sin(yaw) * back, target.y + distance * Math.sin(down),
+    target.z + Math.cos(yaw) * back, yaw, -down, fovScale];
+}
+
+/**
+ * A point near the figure at progress p, shifted on the floor plane by
+ * `up` metres toward the top of a frame with heading `yaw` and `left` metres
+ * toward its left edge, raised to height y. Aiming the overhead past the
+ * figure toward the rim puts the figure near the centre with the rim of
+ * cards wrapping the top and left of the frame.
+ */
+function figureTarget(p, yaw, up, left, y) {
+  const at = figureAt(p);
+  return at.set(at.x - Math.sin(yaw) * up - Math.cos(yaw) * left, y,
+    at.z - Math.cos(yaw) * up + Math.sin(yaw) * left);
+}
+
+// Room keys: [p, x, y, z, yaw, pitch, fovScale]. Chapter 02: burst out of the
+// tunnel, rise and pitch down to an overhead of the figure crossing the lit
+// floor with the bowl's rim of cards around the top and left (fov widened a
+// little), then swing down behind the figure's left shoulder as it reaches
+// the wall. At rest the figure sits right of centre and the pulled card
+// floats above-left of it.
+const ROOM_KEYS_WIDE = [
+  [0.55, -2.2, 3.0, 13.0, -0.18, -0.1, 1],
+  [0.6, 0.0, 8.0, 1.6, -1.0, -0.86, 1.12],
+  lookKey(0.635, figureTarget(0.635, -1.3, 1.8, 1.8, 0.9), -1.3, 1.08, 9.2, 1.16),
+  lookKey(0.667, figureTarget(0.667, -1.12, 1.7, 1.8, 0.9), -1.12, 1.1, 9.0, 1.16),
+  lookKey(0.717, figureTarget(0.717, -0.33, 0, 0, 1.25), -0.33, 0.5, 6.2, 1.03),
+  [FLOOR, -0.75, 2.2, 0.2, 0.1, -0.015, 1],
+  [1, -0.75, 2.2, 0.2, 0.1, -0.015, 1],
+];
+// Portrait (narrow horizontal FOV): the overhead looks further down the
+// frame's long axis, and at rest the camera stands further back, nearly
+// straight behind the figure.
+const ROOM_KEYS_TALL = [
+  [0.55, -0.3, 3.2, 14.5, 0.0, -0.12, 1],
+  [0.6, 0.8, 9.4, 2.6, -1.0, -0.86, 1.13],
+  lookKey(0.635, figureTarget(0.635, -1.4, 3.3, 1.3, 0.9), -1.4, 1.18, 12.8, 1.19),
+  lookKey(0.667, figureTarget(0.667, -1.25, 3.2, 1.3, 0.9), -1.25, 1.2, 12.6, 1.19),
+  lookKey(0.717, figureTarget(0.717, -0.2, 0, 0, 1.2), -0.2, 0.5, 7.4, 1.03),
+  [FLOOR, 0.1, 2.4, 2.8, 0.0, -0.03, 1],
+  [1, 0.1, 2.4, 2.8, 0.0, -0.03, 1],
+];
+
+/** Small deterministic PRNG (mulberry32). */
+function seededRandom(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Give each wall slot a project so that no two neighbouring cards (edge or
+ * diagonal, across rows and across the tunnel/bowl seam) share one, and
+ * nearby repeats are spread out with seeded jitter, so the wall shows no
+ * stripes or diagonals. Slots are visited in build order; each takes the
+ * project with the lowest penalty from the slots already placed around it.
+ */
+function assignProjects(positions, count) {
+  const random = seededRandom(ASSIGN_SEED);
+  const result = new Int32Array(positions.length);
+  const used = new Float64Array(count);
+  const penalty = new Float64Array(count);
+  positions.forEach((position, i) => {
+    penalty.fill(0);
+    for (let j = 0; j < i; j++) {
+      const distance = position.distanceTo(positions[j]);
+      if (distance < NEIGHBOUR_DIST) penalty[result[j]] += 100;
+      else if (distance < ECHO_DIST) penalty[result[j]] += 2.5 * Math.exp(-(distance - NEIGHBOUR_DIST) / 1.8);
+    }
+    let best = 0;
+    let bestScore = Infinity;
+    for (let k = 0; k < count; k++) {
+      // Keep the projects evenly used; jitter breaks any regular pattern.
+      const score = penalty[k] + 0.6 * (used[k] - i / count) + random() * 0.9;
+      if (score < bestScore) {
+        best = k;
+        bestScore = score;
+      }
+    }
+    result[i] = best;
+    used[best]++;
+  });
+  return result;
+}
+
+/** Steffen's monotone cubic through (ts, vs): C1, never overshoots a key. */
+function monotoneChannel(ts, vs) {
+  const n = ts.length;
+  const m = new Float64Array(n);
+  const slope = (i) => (vs[i + 1] - vs[i]) / (ts[i + 1] - ts[i]);
+  for (let i = 1; i < n - 1; i++) {
+    const h0 = ts[i] - ts[i - 1];
+    const h1 = ts[i + 1] - ts[i];
+    const d0 = slope(i - 1);
+    const d1 = slope(i);
+    const pm = (d0 * h1 + d1 * h0) / (h0 + h1);
+    m[i] = (Math.sign(d0) + Math.sign(d1)) * Math.min(Math.abs(d0), Math.abs(d1), 0.5 * Math.abs(pm));
+  }
+  m[0] = slope(0);
+  m[n - 1] = slope(n - 2);
+  return (t) => {
+    if (t <= ts[0]) return vs[0];
+    if (t >= ts[n - 1]) return vs[n - 1];
+    let i = 0;
+    while (t > ts[i + 1]) i++;
+    const h = ts[i + 1] - ts[i];
+    const u = (t - ts[i]) / h;
+    const u2 = u * u;
+    const u3 = u2 * u;
+    return (2 * u3 - 3 * u2 + 1) * vs[i] + (u3 - 2 * u2 + u) * h * m[i] +
+      (-2 * u3 + 3 * u2) * vs[i + 1] + (u3 - u2) * h * m[i + 1];
+  };
+}
+
+/** Tunnel centreline frame at arc length s (0 = far end, TUNNEL_LEN = mouth). */
+function tunnelFrame(s, outCentre, outForward, outRight) {
+  const theta = (TUNNEL_LEN - s) / BEND_R;
+  const c = Math.cos(theta);
+  const n = Math.sin(theta);
+  outCentre.set(BEND_R * (1 - c), TUBE_Y, MOUTH_Z + BEND_R * n);
+  outForward.set(-n, 0, -c);
+  outRight.set(c, 0, -n);
+}
+
+function buildCameraPath(roomKeys) {
+  const keys = [];
+  const c = new THREE.Vector3();
+  const f = new THREE.Vector3();
+  const r = new THREE.Vector3();
+  const steps = 20;
+  for (let i = 0; i <= steps; i++) {
+    const p = (i / steps) * TUNNEL_P;
+    const s = lerp(CAM_S0, CAM_S1, p / TUNNEL_P);
+    tunnelFrame(s, c, f, r);
+    const yaw = (TUNNEL_LEN - s) / BEND_R + CAM_BIAS * (1 - smoothstep(p, 0.22, TUNNEL_P));
+    keys.push([p, c.x + r.x * CAM_SIDE, CAM_Y, c.z + r.z * CAM_SIDE, yaw, CAM_PITCH, 1]);
+  }
+  keys.push(...roomKeys);
+  const ts = keys.map((k) => k[0]);
+  const channel = (j) => monotoneChannel(ts, keys.map((k) => k[j]));
+  return { x: channel(1), y: channel(2), z: channel(3), yaw: channel(4), pitch: channel(5), fov: channel(6) };
+}
 
 function canvasTexture(width, height, draw) {
   const canvas = document.createElement("canvas");
@@ -40,27 +249,32 @@ function canvasTexture(width, height, draw) {
   return texture;
 }
 
+/** Landscape title card for a project without a poster (or a failed load). */
 function titleTexture(film) {
-  return canvasTexture(440, 560, (ctx) => {
+  const W = 800;
+  const H = 500;
+  return canvasTexture(W, H, (ctx) => {
     const accent = new THREE.Color(film.accent || "#d9a441");
     const middle = new THREE.Color("#111014").lerp(accent, 0.35).getStyle();
-    const gradient = ctx.createLinearGradient(0, 0, 0, 560);
+    const gradient = ctx.createLinearGradient(0, 0, W, H);
     gradient.addColorStop(0, "#100e12");
     gradient.addColorStop(0.5, middle);
     gradient.addColorStop(1, "#100e12");
     ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, 440, 560);
+    ctx.fillRect(0, 0, W, H);
 
-    const words = (film.title ?? "").split(/\s+/);
-    let lines;
-    let fontSize = 76;
-    for (; fontSize >= 24; fontSize -= 4) {
-      ctx.font = `700 ${fontSize}px "Bodoni Moda"`;
+    const maxWidth = W * 0.8;
+    const words = String(film.title ?? "").split(/\s+/).filter(Boolean);
+    if (!words.length) words.push("Untitled");
+    let lines = [];
+    let fontSize = 84;
+    for (; fontSize >= 28; fontSize -= 4) {
+      ctx.font = `700 ${fontSize}px "Bodoni Moda", serif`;
       lines = [];
       let line = words[0];
       for (const word of words.slice(1)) {
         const next = `${line} ${word}`;
-        if (ctx.measureText(next).width > 360) {
+        if (ctx.measureText(next).width > maxWidth) {
           lines.push(line);
           line = word;
         } else {
@@ -68,16 +282,15 @@ function titleTexture(film) {
         }
       }
       lines.push(line);
-      if (lines.length * fontSize * 1.16 <= 440 &&
-          lines.every((text) => ctx.measureText(text).width <= 360)) break;
+      if (lines.length * fontSize * 1.16 <= H * 0.72 &&
+          lines.every((text) => ctx.measureText(text).width <= maxWidth)) break;
     }
-
-    const lineHeight = Math.max(24, fontSize) * 1.16;
+    const lineHeight = fontSize * 1.16;
     ctx.fillStyle = "#f5f2ea";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    lines.forEach((line, index) => {
-      ctx.fillText(line, 220, 280 + (index - (lines.length - 1) / 2) * lineHeight, 360);
+    lines.forEach((text, index) => {
+      ctx.fillText(text, W / 2, H / 2 + (index - (lines.length - 1) / 2) * lineHeight, maxWidth);
     });
   });
 }
@@ -85,29 +298,38 @@ function titleTexture(film) {
 function makeFloor() {
   const texture = canvasTexture(512, 512, (ctx) => {
     const gradient = ctx.createRadialGradient(256, 256, 0, 256, 256, 256);
-    gradient.addColorStop(0, "#d9c39a");
-    gradient.addColorStop(0.6, "#8a7a5c");
-    gradient.addColorStop(1, "transparent");
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, 512, 512);
+    // Lit to the rim (dimmer toward it), so the floor meets the bottom row of
+    // cards instead of a black ring. The disc edge (1.0) sits under that row.
+    gradient.addColorStop(0, "#efe5cf");
+    gradient.addColorStop(0.5, "#d2c3a3");
+    gradient.addColorStop(0.8, "#8c7f66");
+    gradient.addColorStop(0.95, "#4f473a");
+    gradient.addColorStop(1, "#2a251e");
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, 512, 512);
   });
-  const material = new THREE.MeshStandardMaterial({
-    map: texture, roughness: 1, metalness: 0, transparent: true, depthWrite: false, opacity: 0,
-  });
-  const mesh = new THREE.Mesh(new THREE.CircleGeometry(FLOOR_RADIUS, 72), material);
-  mesh.position.set(3.3, 0, 23.0);
+  const material = new THREE.MeshStandardMaterial({ map: texture, roughness: 1, metalness: 0 });
+  const mesh = new THREE.Mesh(new THREE.CircleGeometry(FLOOR_R + 0.4, 96), material);
   mesh.rotation.x = -Math.PI / 2;
   mesh.receiveShadow = true;
   return mesh;
 }
 
+// ---------------------------------------------------------------------------
+// Figure: a person in a dark coat, from primitives, with a walk cycle.
+// Local forward is +z. Hips and shoulders are pivots for the stride.
+// ---------------------------------------------------------------------------
+
 function makeFigure() {
-  const group = new THREE.Group();
-  const coat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 1, flatShading: true });
-  const trousers = new THREE.MeshStandardMaterial({ color: 0x121216, roughness: 1, flatShading: true });
-  const hair = new THREE.MeshStandardMaterial({ color: 0x25211f, roughness: 1, flatShading: true });
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+  const coat = new THREE.MeshStandardMaterial({ color: 0x1c1c1f, roughness: 0.92 });
+  const trousers = new THREE.MeshStandardMaterial({ color: 0x111114, roughness: 0.95 });
+  const shoes = new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 0.7 });
+  const hair = new THREE.MeshStandardMaterial({ color: 0x221d1a, roughness: 1 });
+  const skin = new THREE.MeshStandardMaterial({ color: 0x6e5647, roughness: 0.9 });
+  const meshes = [];
 
   function part(parent, geometry, material, x, y, z, sx = 1, sy = 1, sz = 1) {
     const mesh = new THREE.Mesh(geometry, material);
@@ -115,83 +337,89 @@ function makeFigure() {
     mesh.scale.set(sx, sy, sz);
     mesh.castShadow = true;
     parent.add(mesh);
+    meshes.push(mesh);
     return mesh;
   }
 
-  part(group, new THREE.CylinderGeometry(0.21, 0.25, 0.65, 9), coat,
-    0, 0.91, 0, 1, 1, 0.63);
-  part(group, new THREE.CapsuleGeometry(0.212, 0.14, 3, 9), coat,
-    0, 1.26, 0, 1.08, 1, 0.62);
-  part(group, new THREE.CylinderGeometry(0.104, 0.134, 0.105, 8), coat, 0, 1.47, 0);
-  const headPivot = new THREE.Group();
-  headPivot.position.set(0, 1.51, 0);
-  group.add(headPivot);
-  part(headPivot, new THREE.SphereGeometry(0.137, 10, 7), hair, 0, 0.139, 0.022, 0.94, 1.1, 1.09);
+  function pivot(parent, x, y, z) {
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+    parent.add(group);
+    return group;
+  }
+
+  // Coat skirt, chest and collar.
+  part(body, new THREE.CylinderGeometry(0.215, 0.285, 0.74, 14), coat, 0, 1.02, 0, 1, 1, 0.68);
+  const chest = part(body, new THREE.CapsuleGeometry(0.19, 0.2, 4, 12), coat, 0, 1.3, 0, 1.16, 1, 0.66);
+  part(body, new THREE.CylinderGeometry(0.075, 0.095, 0.12, 10), coat, 0, 1.53, -0.005);
+
+  const headPivot = pivot(body, 0, 1.57, 0);
+  headPivot.rotation.order = "YXZ";
+  part(headPivot, new THREE.SphereGeometry(0.108, 16, 12), skin, 0, 0.11, 0.012, 0.92, 1.08, 1);
+  part(headPivot, new THREE.SphereGeometry(0.117, 16, 12), hair, 0, 0.132, -0.018, 0.96, 1, 1.02);
 
   const limbs = [];
   for (const side of [-1, 1]) {
-    const leg = new THREE.Group();
-    leg.position.set(side * 0.107, 0.68, 0);
-    group.add(leg);
-    part(leg, new THREE.CylinderGeometry(0.081, 0.058, 0.56, 7), trousers, 0, -0.30, 0);
-    part(leg, new THREE.BoxGeometry(0.135, 0.108, 0.23), trousers, 0, -0.624, 0.048);
-    const arm = new THREE.Group();
-    arm.position.set(side * 0.206, 1.365, 0);
-    arm.rotation.z = side * 0.11;
-    group.add(arm);
-    part(arm, new THREE.CapsuleGeometry(0.066, 0.38, 3, 7), coat, 0, -0.22, 0);
-    limbs.push({ leg, arm });
+    const hip = pivot(body, side * 0.1, 0.935, 0);
+    part(hip, new THREE.CylinderGeometry(0.086, 0.07, 0.46, 10), trousers, 0, -0.23, 0);
+    const knee = pivot(hip, 0, -0.46, 0);
+    part(knee, new THREE.CylinderGeometry(0.068, 0.055, 0.42, 10), trousers, 0, -0.21, 0);
+    part(knee, new THREE.BoxGeometry(0.11, 0.07, 0.26), shoes, 0, -0.44, 0.055);
+
+    const shoulder = pivot(body, side * 0.235, 1.41, 0);
+    shoulder.rotation.z = side * 0.06;
+    part(shoulder, new THREE.CapsuleGeometry(0.062, 0.24, 4, 10), coat, 0, -0.17, 0);
+    const elbow = pivot(shoulder, 0, -0.33, 0);
+    part(elbow, new THREE.CapsuleGeometry(0.054, 0.21, 4, 10), coat, 0, -0.14, 0);
+    part(elbow, new THREE.SphereGeometry(0.048, 10, 8), skin, 0, -0.31, 0.01);
+    limbs.push({ hip, knee, shoulder, elbow });
   }
 
-  group.visible = false;
-  return { group, headPivot, limbs };
+  return { root, body, chest, headPivot, limbs, meshes };
 }
+
+// ---------------------------------------------------------------------------
 
 export function createScene({ canvas, films, reducedMotion, isTouch }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
-  // The figure is the only caster. Refresh its shadow while it moves.
+  renderer.shadowMap.type = THREE.VSMShadowMap;
+  // The figure is the only caster: refresh its shadow only when it moves.
   renderer.shadowMap.autoUpdate = false;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(VOID);
-  scene.fog = new THREE.FogExp2(VOID, FLIGHT_FOG);
-  const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 120);
+  scene.fog = new THREE.FogExp2(VOID, FOG_TUNNEL);
+  const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 140);
+  camera.rotation.order = "YXZ";
   const restingCamera = camera.clone();
+  const paths = { wide: buildCameraPath(ROOM_KEYS_WIDE), tall: buildCameraPath(ROOM_KEYS_TALL) };
+  let path = paths.wide;
 
-  const tube = new THREE.Mesh(
-    new THREE.CylinderGeometry(RADIUS, RADIUS, ROWS * ROW_PITCH, 100, 1, true),
-    new THREE.MeshBasicMaterial({ color: VOID, side: THREE.BackSide }),
-  );
-  tube.rotation.x = Math.PI / 2;
-  tube.position.set(0, AXIS_Y, START_Z + ROWS * ROW_PITCH / 2);
-  scene.add(tube);
-
+  // Floor, light, figure.
   const floor = makeFloor();
-  floor.visible = false;
-  const spot = new THREE.SpotLight(0xe8d9b0, 0, 0, 0.55, 1);
-  spot.position.copy(floor.position).setY(18);
-  spot.target.position.copy(floor.position);
+  const spot = new THREE.SpotLight(0xf3e6c8, SPOT_INTENSITY, 0, 0.82, 0.9, 2);
+  spot.position.set(5.5, 14, 3.5);
+  spot.target.position.set(0.3, 0, -3.4);
   spot.castShadow = true;
-  spot.shadow.mapSize.set(512, 512);
-  spot.shadow.camera.near = 9;
+  spot.shadow.mapSize.set(1024, 1024);
+  spot.shadow.focus = 1;
+  spot.shadow.camera.near = 6;
   spot.shadow.camera.far = 30;
-  spot.shadow.normalBias = 0.025;
-  spot.shadow.radius = 2.5;
-  const ambient = new THREE.AmbientLight(0x1a1a22, 0.22);
-  const entrance = new THREE.PointLight(0x2a2a44, 40);
-  entrance.position.set(0, AXIS_Y, -26);
+  spot.shadow.bias = -0.0005;
+  spot.shadow.radius = 4;
+  spot.shadow.blurSamples = 12;
+  spot.shadow.intensity = 0.9;
+  const ambient = new THREE.AmbientLight(0x22222a, 0.5);
   const figure = makeFigure();
-  scene.add(floor, spot, spot.target, ambient, entrance, figure.group);
+  scene.add(floor, spot, spot.target, ambient, figure.root);
 
+  // Cards ------------------------------------------------------------------
   const cards = [];
   const faces = [];
   const cardByFace = new Map();
-  const faceGeometry = new THREE.PlaneGeometry(FACE_WIDTH, FACE_HEIGHT);
-  const edgeGeometry = new THREE.PlaneGeometry(FACE_WIDTH + 0.04, FACE_HEIGHT + 0.04);
-  const edgeMaterial = new THREE.MeshBasicMaterial({ color: VOID });
-  const placeholder = new THREE.Color(0x141419);
+  const faceGeometry = new THREE.PlaneGeometry(FACE_W, FACE_H);
+  const placeholder = new THREE.Color(0x15151a);
   const white = new THREE.Color(0xffffff);
   const normal = new THREE.Vector3(0, 0, 1);
   const textureEntries = films.map(() => ({
@@ -199,33 +427,36 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
     requested: false,
   }));
   const textureLoader = new THREE.TextureLoader();
-  const anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   let wallBrightness = 1;
   let texturesToRequest = textureEntries.length;
   let disposed = false;
   let displayFont;
 
-  for (let row = 0; row < ROWS; row++) {
-    const z = START_Z + (row + 0.5) * ROW_PITCH;
-    for (let column = 0; column < COLUMNS; column++) {
-      const slot = row * COLUMNS + column;
-      const filmIndex = slot % films.length;
-      const angle = column * 2 * Math.PI / COLUMNS;
-      const x = Math.cos(angle);
-      const y = Math.sin(angle);
-      const mesh = new THREE.Group();
-      mesh.position.set(CARD_RADIUS * x, AXIS_Y + CARD_RADIUS * y, z);
-      // Local vertical follows the circular perimeter and horizontal runs along Z.
-      mesh.up.set(-y, x, 0);
-      if (mesh.up.y < 0) mesh.up.negate();
-      mesh.lookAt(-x, AXIS_Y - y, z);
-      mesh.scale.set(CARD_WIDTH / FACE_WIDTH, CARD_HEIGHT / FACE_HEIGHT, 1);
-      const face = new THREE.Mesh(faceGeometry, textureEntries[filmIndex].material);
-      const edge = new THREE.Mesh(edgeGeometry, edgeMaterial);
-      edge.position.z = -0.01;
-      mesh.add(face, edge);
-      scene.add(mesh);
+  // Slots are laid out first; projects are assigned once every slot (and so
+  // every neighbour) is known.
+  const slots = [];
+  const basis = new THREE.Matrix4();
+  function addCard(position, xAxis, yAxis, zAxis, scale) {
+    slots.push({
+      position: position.clone(),
+      quaternion: new THREE.Quaternion().setFromRotationMatrix(basis.makeBasis(xAxis, yAxis, zAxis)),
+      scale,
+    });
+  }
 
+  function buildCards() {
+    const assignment = assignProjects(slots.map(({ position }) => position), films.length);
+    slots.forEach(({ position, quaternion, scale }, slot) => {
+      const filmIndex = assignment[slot];
+      const mesh = new THREE.Group();
+      mesh.position.copy(position);
+      mesh.quaternion.copy(quaternion);
+      mesh.scale.setScalar(scale);
+      const face = new THREE.Mesh(faceGeometry, textureEntries[filmIndex].material);
+      face.matrixAutoUpdate = false;
+      mesh.add(face);
+      scene.add(mesh);
       const card = {
         mesh, film: films[filmIndex], filmIndex, slot,
         home: { position: mesh.position.clone(), quaternion: mesh.quaternion.clone(), scale: mesh.scale.clone() },
@@ -233,8 +464,74 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
       cards.push(card);
       faces.push(face);
       cardByFace.set(face, card);
-    }
+    });
   }
+
+  {
+    const position = new THREE.Vector3();
+    const xAxis = new THREE.Vector3();
+    const yAxis = new THREE.Vector3();
+    const zAxis = new THREE.Vector3();
+    const radial = new THREE.Vector3();
+    const up = new THREE.Vector3(0, 1, 0);
+    const centre = new THREE.Vector3();
+    const forward = new THREE.Vector3();
+    const right = new THREE.Vector3();
+
+    // Tunnel: one line of cards per angle on the arc; each line has its own
+    // count so the gaps stay thin on both sides of the bend.
+    const rowAngle = (FACE_H + GAP) / TUBE_R;
+    for (let row = 0; row < ARC_ROWS; row++) {
+      const alpha = ARC_LOW - (row + 0.5) * rowAngle;
+      const side = TUBE_R * Math.cos(alpha); // along "right"
+      const height = TUBE_R * Math.sin(alpha);
+      const length = TUNNEL_LEN * (BEND_R - side) / BEND_R;
+      const count = Math.max(1, Math.round(length / (FACE_W + GAP)));
+      const scale = (length / count - GAP) / FACE_W;
+      const stagger = (row % 2) * 0.5;
+      for (let k = 0; k < count; k++) {
+        const s = ((k + 0.25 + stagger * 0.5) / count) * TUNNEL_LEN;
+        tunnelFrame(s, centre, forward, right);
+        position.copy(centre).addScaledVector(right, side).addScaledVector(up, height);
+        // Card up points toward decreasing alpha; the face looks at the axis.
+        yAxis.copy(right).multiplyScalar(Math.sin(alpha)).addScaledVector(up, -Math.cos(alpha));
+        zAxis.copy(right).multiplyScalar(-Math.cos(alpha)).addScaledVector(up, -Math.sin(alpha));
+        xAxis.crossVectors(yAxis, zAxis);
+        addCard(position, xAxis, yAxis, zAxis, Math.min(scale, 1.03));
+      }
+    }
+
+    // Bowl: march up the profile one row at a time.
+    let r = FLOOR_R;
+    let y = 0.02;
+    BOWL_TILTS.forEach((tilt, row) => {
+      const out = Math.sin(tilt);
+      const rise = Math.cos(tilt);
+      // Size the row for its narrowest edge so neighbours never overlap.
+      const rTop = r + out * FACE_H;
+      const rMin = Math.min(r, rTop);
+      const count = Math.floor((2 * Math.PI * rMin) / (FACE_W + GAP));
+      const scale = (2 * rMin * Math.tan(Math.PI / count) - GAP) / FACE_W;
+      const half = (scale * FACE_H) / 2;
+      const rc = r + out * half;
+      const yc = y + rise * half;
+      const offset = (row % 2) * 0.5 + 0.25;
+      for (let i = 0; i < count; i++) {
+        const beta = ((i + offset) / count) * Math.PI * 2;
+        radial.set(Math.cos(beta), 0, Math.sin(beta));
+        position.copy(radial).multiplyScalar(rc).setY(yc);
+        // The tunnel mouth (+z) cuts through the lower rows.
+        if (position.z > 0 && Math.abs(position.x) < TUBE_R + 1.4 && yc < TUBE_Y + TUBE_R + 0.4) continue;
+        yAxis.copy(radial).multiplyScalar(out).addScaledVector(up, rise);
+        zAxis.copy(radial).multiplyScalar(-rise).addScaledVector(up, out);
+        xAxis.crossVectors(yAxis, zAxis);
+        addCard(position, xAxis, yAxis, zAxis, scale);
+      }
+      r += out * (2 * half + GAP);
+      y += rise * (2 * half + GAP);
+    });
+  }
+  buildCards();
 
   const hoverOverlay = new THREE.Mesh(faceGeometry, new THREE.MeshBasicMaterial({
     color: 0xffffff, transparent: true, opacity: 0, depthWrite: false,
@@ -246,17 +543,17 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
     material.color.copy(material.map ? white : placeholder).multiplyScalar(brightness);
   }
 
-  function tintFace(card) {
-    const material = faces[card.slot].material;
-    if (material !== textureEntries[card.filmIndex].material) tintMaterial(material, 1);
-  }
-
-  function setDim(amount, exceptCard) {
+  /**
+   * Dim the whole wall uniformly. Every card of a project shares one
+   * material, so the dim is applied to all shared materials — including the
+   * pulled card's project, so none of its other wall copies stays bright.
+   * The pulled card itself is unaffected: pull.js swaps it onto its own
+   * material clone (kept at full brightness) before the dim tween runs.
+   * `exceptCard` is accepted for the contract but not needed.
+   */
+  function setDim(amount) {
     wallBrightness = lerp(1, 0.35, clamp(amount, 0, 1));
     for (const { material } of textureEntries) tintMaterial(material, wallBrightness);
-    // pull.js owns the clones. Its frame hook also keeps both faces bright
-    // during a swap and copies newly loaded maps from the shared materials.
-    if (exceptCard) tintFace(exceptCard);
   }
 
   function ensureTexture(card) {
@@ -272,14 +569,14 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
       }
       texture.anisotropy = anisotropy;
       texture.colorSpace = THREE.SRGBColorSpace;
+      // Cover-crop to the 16:10 face. Website shots keep their top edge.
       const image = texture.image;
-      const ratio = (image.width / image.height) / (CARD_WIDTH / CARD_HEIGHT);
+      const ratio = (image.width / image.height) / (FACE_W / FACE_H);
       if (ratio > 1) {
         texture.repeat.x = 1 / ratio;
         texture.offset.x = (1 - texture.repeat.x) / 2;
-      } else {
+      } else if (ratio < 1) {
         texture.repeat.y = ratio;
-        // covers are tall (~1:2) with the title at the top: anchor the crop to the top edge
         texture.offset.y = 1 - ratio;
       }
       entry.material.map = texture;
@@ -302,13 +599,19 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
     }
   }
 
+  // State ------------------------------------------------------------------
   const pointer = new THREE.Vector2();
   const raycaster = new THREE.Raycaster();
   const hits = [];
-  const look = new THREE.Vector3();
   const headTarget = new THREE.Vector3();
   const projected = new THREE.Vector3();
   const faceDirection = new THREE.Vector3();
+  const corner = new THREE.Vector3();
+  const walkDirection = new THREE.Vector3().subVectors(FIG_REST, FIG_START);
+  const walkLength = walkDirection.length();
+  const walkYaw = Math.atan2(walkDirection.x, walkDirection.z);
+  // Face the wall (-z) at rest, turning the short way round.
+  const restYaw = walkYaw + Math.atan2(Math.sin(Math.PI - walkYaw), Math.cos(Math.PI - walkYaw));
   const frameHooks = new Set();
   const debug = window.__tunnelDebug ??= {};
   let parallaxEnabled = !isTouch && !reducedMotion;
@@ -319,28 +622,21 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
   let offsetX = 0;
   let offsetY = 0;
   let mobile = false;
+  let baseFov = 55;
   let lastTime;
   let fpsTime = 0;
   let fpsFrames = 0;
-  let shadowArrival = -1;
-  let shadowHeadYaw = 0;
+  const shadowPose = { x: NaN, z: NaN, phase: NaN, head: NaN, amp: NaN };
 
   function positionCamera(view, p, dx, dy, roll) {
-    const arrival = clamp((p - ARRIVAL) / (FLOOR - ARRIVAL), 0, 1);
-    // Match the incoming speed approximately and finish with zero velocity.
-    const travel = arrival + arrival ** 2 * (1 - arrival);
-    const turn = smoothstep(arrival, 0.02, 0.62);
-    const yaw = turn * REST_YAW;
-    const pitch = turn * REST_PITCH;
-    const z = p < ARRIVAL ? lerp(-26, 8, p / ARRIVAL) : lerp(8, REST_Z, travel);
-    view.position.set(0, lerp(AXIS_Y, REST_Y, travel), z);
-    look.set(
-      Math.sin(yaw) * Math.cos(pitch) * 10 + Math.cos(yaw) * dx,
-      Math.sin(pitch) * 10 + dy,
-      Math.cos(yaw) * Math.cos(pitch) * 10 - Math.sin(yaw) * dx,
-    ).add(view.position);
-    view.lookAt(look);
-    view.rotateZ(roll);
+    view.position.set(path.x(p), path.y(p), path.z(p));
+    view.rotation.set(path.pitch(p) + dy, path.yaw(p) + dx, roll, "YXZ");
+    // The overhead widens the view a little; at rest the scale is exactly 1.
+    const fov = baseFov * path.fov(p);
+    if (Math.abs(view.fov - fov) > 1e-4) {
+      view.fov = fov;
+      view.updateProjectionMatrix();
+    }
     view.updateMatrixWorld();
   }
 
@@ -350,50 +646,71 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
     updateFigure(lastTime ?? 0, 0);
     if (!texturesToRequest) return;
     for (const card of cards) {
-      if (card.home.position.distanceToSquared(camera.position) <= 30 ** 2) ensureTexture(card);
+      if (card.home.position.distanceToSquared(camera.position) <= 45 ** 2) ensureTexture(card);
       if (!texturesToRequest) break;
     }
   }
 
   function updateFigure(time, dt) {
-    const arrival = clamp((progress - ARRIVAL) / (FLOOR - ARRIVAL), 0, 1);
-    floor.visible = figure.group.visible = arrival > 0;
-    // Cover the lower tunnel as the floor arrives. Bring the light up
-    // throughout the rest of the arrival.
-    floor.material.opacity = smoothstep(arrival, 0, 0.5);
-    spot.intensity = SPOT_INTENSITY * smoothstep(arrival, 0, 1);
-    scene.fog.density = lerp(FLIGHT_FOG, GALLERY_FOG, smoothstep(arrival, 0, 0.6));
-    if (arrival === 0) return;
+    scene.fog.density = lerp(FOG_TUNNEL, FOG_ROOM, smoothstep(progress, 0.42, 0.6));
 
-    const walk = 1 - (1 - arrival) ** 3;
-    const stride = Math.sin(walk * 14 * Math.PI) * Math.sin(arrival * Math.PI);
-    const bob = 0.03 * Math.sin(walk * 28 * Math.PI) * Math.sin(arrival * Math.PI);
-    figure.group.position.set(
-      lerp(2.1, Math.sin(REST_YAW) * 6, walk),
-      reducedMotion ? 0 : bob,
-      lerp(13.5, REST_Z + Math.cos(REST_YAW) * 6, walk),
-    );
-    figure.group.rotation.y = lerp(0.22, REST_YAW, walk);
-    if (!reducedMotion) {
-      figure.group.rotation.x = 0.07 * Math.sin(arrival * Math.PI);
-      figure.group.rotation.z = 0.01 * Math.sin(time * Math.PI / 2) * walk;
-      for (let i = 0; i < figure.limbs.length; i++) {
-        const swing = stride * (i === 0 ? 1 : -1);
-        figure.limbs[i].leg.rotation.x = 0.4 * swing;
-        figure.limbs[i].arm.rotation.x = -0.32 * swing;
-      }
+    const { t, fraction } = walkAt(progress);
+    const travelled = fraction * walkLength;
+    const amp = reducedMotion ? 0 : smoothstep(t, 0, 0.1) * (1 - smoothstep(t, 0.86, 1));
+    const phase = (travelled / STRIDE) * Math.PI * 2;
+    const root = figure.root;
+    figureAt(progress, root.position);
+    root.rotation.y = lerp(walkYaw, restYaw, smoothstep(t, 0.8, 1));
+
+    // Gait: legs swing opposite, knees fold in the swing phase, arms counter.
+    const sinPhase = Math.sin(phase);
+    for (let i = 0; i < 2; i++) {
+      const limb = figure.limbs[i];
+      const sign = i === 0 ? 1 : -1;
+      const legPhase = phase + (i === 0 ? 0 : Math.PI);
+      limb.hip.rotation.x = -0.46 * amp * sign * sinPhase;
+      limb.knee.rotation.x = amp * (0.06 + 0.62 * Math.max(0, Math.cos(legPhase)) ** 1.6);
+      limb.shoulder.rotation.x = 0.36 * amp * sign * sinPhase;
+      limb.elbow.rotation.x = -0.12 - 0.22 * amp * Math.max(0, -sign * sinPhase);
     }
-    const headYaw = aimingHead
-      ? Math.atan2(headTarget.x - figure.group.position.x, headTarget.z - figure.group.position.z) - figure.group.rotation.y
-      : 0;
-    if (!reducedMotion) {
-      const targetYaw = clamp(Math.atan2(Math.sin(headYaw), Math.cos(headYaw)), -1.15, 1.15);
-      figure.headPivot.rotation.y = damp(figure.headPivot.rotation.y, targetYaw, 7, dt);
+    const body = figure.body;
+    body.position.y = -0.055 * amp * sinPhase * sinPhase;
+    body.rotation.x = 0.05 * amp;
+    body.rotation.y = 0.07 * amp * sinPhase;
+
+    // Idle breathing once the figure stands still.
+    const idle = reducedMotion ? 0 : 1 - amp;
+    const breath = Math.sin((time * Math.PI * 2) / 4);
+    body.rotation.z = 0.01 * idle * breath;
+    figure.chest.scale.y = 1 + 0.015 * idle * breath;
+
+    // Head turns toward the pulled card (relative to the body's facing).
+    let headYaw = 0;
+    let headPitch = 0;
+    if (aimingHead) {
+      const dx = headTarget.x - root.position.x;
+      const dz = headTarget.z - root.position.z;
+      const yaw = Math.atan2(dx, dz) - root.rotation.y;
+      headYaw = clamp(Math.atan2(Math.sin(yaw), Math.cos(yaw)), -1.1, 1.1);
+      headPitch = -clamp(Math.atan2(headTarget.y - 1.7, Math.hypot(dx, dz)), -0.2, 0.35);
     }
-    const headRotation = figure.headPivot.rotation.y;
-    if (arrival !== shadowArrival || Math.abs(headRotation - shadowHeadYaw) > 0.035) {
-      shadowArrival = arrival;
-      shadowHeadYaw = headRotation;
+    const head = figure.headPivot.rotation;
+    if (reducedMotion) {
+      head.y = 0;
+      head.x = 0;
+    } else {
+      head.y = damp(head.y, headYaw, 6, dt);
+      head.x = damp(head.x, headPitch, 6, dt);
+    }
+
+    if (Math.abs(root.position.x - shadowPose.x) > 1e-3 || Math.abs(root.position.z - shadowPose.z) > 1e-3 ||
+        Math.abs(phase - shadowPose.phase) > 0.02 || Math.abs(amp - shadowPose.amp) > 0.01 ||
+        Math.abs(head.y - shadowPose.head) > 0.03 || Number.isNaN(shadowPose.x)) {
+      shadowPose.x = root.position.x;
+      shadowPose.z = root.position.z;
+      shadowPose.phase = phase;
+      shadowPose.amp = amp;
+      shadowPose.head = head.y;
       renderer.shadowMap.needsUpdate = true;
     }
   }
@@ -410,33 +727,32 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
     }
   }
 
-  function floorOccludes(origin, direction, distance) {
-    if (!floor.visible || direction.y >= 0) return false;
-    const floorDistance = -origin.y / direction.y;
-    if (floorDistance >= distance) return false;
-    const x = origin.x + direction.x * floorDistance - floor.position.x;
-    const z = origin.z + direction.z * floorDistance - floor.position.z;
-    return x * x + z * z < FLOOR_RADIUS ** 2;
-  }
-
-  function raycastCard(clientX, clientY) {
+  function setPointer(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     pointer.set((clientX - rect.left) / rect.width * 2 - 1, 1 - (clientY - rect.top) / rect.height * 2);
     raycaster.setFromCamera(pointer, camera);
-    // The pull tween can change a card between renders.
+  }
+
+  function raycastCard(clientX, clientY) {
+    setPointer(clientX, clientY);
+    // The pull tween can move a card between renders.
     for (const card of cards) card.mesh.updateWorldMatrix(false, true);
     hits.length = 0;
     raycaster.intersectObjects(faces, false, hits);
     if (!hits.length) return null;
-    const { origin, direction } = raycaster.ray;
-    if (floorOccludes(origin, direction, hits[0].distance)) return null;
-    return cardByFace.get(hits[0].object);
+    const { distance, object } = hits[0];
+    // The figure stands in front of the wall: a click on it pulls nothing.
+    hits.length = 0;
+    raycaster.intersectObjects(figure.meshes, false, hits);
+    const blocked = hits.length > 0 && hits[0].distance < distance;
+    hits.length = 0;
+    return blocked ? null : cardByFace.get(object);
   }
 
   function cardInView(view, position, quaternion) {
     faceDirection.copy(normal).applyQuaternion(quaternion);
     const toCard = projected.copy(position).sub(view.position);
-    if (faceDirection.dot(toCard) >= 0 || floorOccludes(view.position, toCard, 1)) return false;
+    if (faceDirection.dot(toCard) >= 0) return false;
     projected.copy(position).project(view);
     return projected.z > -1 && projected.z < 1;
   }
@@ -447,8 +763,10 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
     for (const card of cards) {
       if (card.film.id !== filmId) continue;
       const inFront = cardInView(restingCamera, card.home.position, card.home.quaternion);
-      const offscreen = inFront ? Math.max(0, Math.abs(projected.x) - 1, Math.abs(projected.y) - 1) : 10;
-      const score = card.home.position.distanceTo(restingCamera.position) + 25 * offscreen;
+      const offscreen = inFront ? Math.max(0, Math.abs(projected.x) - 0.92, Math.abs(projected.y) - 0.92) : 10;
+      // Prefer cards near where the pulled card will float (upper left).
+      const aim = inFront ? Math.hypot(projected.x + 0.35, projected.y - 0.2) : 2;
+      const score = card.home.position.distanceTo(restingCamera.position) + 30 * offscreen + 4 * aim;
       if (score < bestScore) {
         best = card;
         bestScore = score;
@@ -472,19 +790,60 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
     return best;
   }
 
+  /** World transform for the pulled card: in front of the camera, upper left. */
   function pullTarget() {
     const distance = 6.5;
-    const halfWidth = distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
-    const position = new THREE.Vector3(mobile ? 0 : -0.48 * halfWidth, mobile ? 0.5 : 0, -distance);
+    const halfHeight = distance * Math.tan(degToRad(camera.fov / 2));
+    const halfWidth = halfHeight * camera.aspect;
+    const position = new THREE.Vector3(
+      mobile ? 0 : -0.36 * halfWidth,
+      mobile ? 0.3 * halfHeight : 0.12 * halfHeight,
+      -distance,
+    );
+    camera.updateMatrixWorld();
     return { position: camera.localToWorld(position), quaternion: camera.quaternion.clone() };
   }
 
+  /**
+   * On-screen rectangle (CSS px, viewport coordinates) of a card's poster face
+   * as it is right now: the bounding box of its four projected corners.
+   * Returns null if any corner is behind the camera.
+   */
+  function cardScreenRect(card, out = {}) {
+    const mesh = card.mesh;
+    mesh.updateWorldMatrix(true, false);
+    camera.updateMatrixWorld();
+    const rect = canvas.getBoundingClientRect();
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    for (let i = 0; i < 4; i++) {
+      corner.set((i & 1 ? 0.5 : -0.5) * FACE_W, (i & 2 ? -0.5 : 0.5) * FACE_H, 0)
+        .applyMatrix4(mesh.matrixWorld)
+        .applyMatrix4(camera.matrixWorldInverse);
+      if (corner.z > -camera.near) return null;
+      corner.applyMatrix4(camera.projectionMatrix);
+      const x = rect.left + (corner.x + 1) / 2 * rect.width;
+      const y = rect.top + (1 - corner.y) / 2 * rect.height;
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      if (y > bottom) bottom = y;
+    }
+    out.left = left;
+    out.top = top;
+    out.width = right - left;
+    out.height = bottom - top;
+    return out;
+  }
+
+  const pointerAim = new THREE.Vector2();
   function setParallaxEnabled(enabled) {
     parallaxEnabled = enabled && !isTouch && !reducedMotion;
     if (!parallaxEnabled) pointerAim.set(0, 0);
   }
 
-  const pointerAim = new THREE.Vector2();
   function handlePointer(event) {
     if (!parallaxEnabled || event.pointerType === "touch") return;
     pointerAim.set(event.clientX / window.innerWidth * 2 - 1, 1 - event.clientY / window.innerHeight * 2);
@@ -496,10 +855,14 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
 
   function resize() {
     mobile = window.innerWidth < 600;
-    camera.fov = restingCamera.fov = mobile ? 62 : 55;
+    path = window.innerWidth < window.innerHeight ? paths.tall : paths.wide;
+    baseFov = mobile ? 62 : 55;
+    camera.fov = restingCamera.fov = baseFov;
     camera.aspect = restingCamera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
     camera.updateProjectionMatrix();
     restingCamera.updateProjectionMatrix();
+    positionCamera(restingCamera, 1, 0, 0, 0);
+    positionCamera(camera, progress, offsetX, offsetY, 0);
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
   }
@@ -513,14 +876,15 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
     fpsFrames += elapsed > 0 ? 1 : 0;
     if (fpsTime >= 0.5) {
       debug.fps = Math.round(fpsFrames / fpsTime);
+      debug.drawCalls = renderer.info.render.calls;
       fpsTime = fpsFrames = 0;
     }
 
     if (!reducedMotion) {
       const measuredVelocity = elapsed > 0 ? (progress - previousProgress) / elapsed : 0;
       velocity = damp(velocity, clamp(measuredVelocity, -3, 3), 6, dt);
-      offsetX = damp(offsetX, pointerAim.x * 1.2, 5, dt);
-      offsetY = damp(offsetY, pointerAim.y * 0.6, 5, dt);
+      offsetX = damp(offsetX, pointerAim.x * -0.06, 5, dt);
+      offsetY = damp(offsetY, pointerAim.y * 0.035, 5, dt);
       positionCamera(camera, progress, offsetX, offsetY, clamp(velocity * -0.016, -0.01, 0.01));
       if (hoverOverlay.parent) {
         const target = hovered ? 0.16 : 0;
@@ -543,8 +907,8 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
     document.documentElement.removeEventListener("pointerleave", resetPointer);
     frameHooks.clear();
     hoverOverlay.removeFromParent();
-    const geometries = new Set([faceGeometry, edgeGeometry]);
-    const materials = new Set([edgeMaterial, hoverOverlay.material, ...textureEntries.map(({ material }) => material)]);
+    const geometries = new Set([faceGeometry]);
+    const materials = new Set([hoverOverlay.material, ...textureEntries.map(({ material }) => material)]);
     scene.traverse((object) => {
       if (object.isMesh) {
         geometries.add(object.geometry);
@@ -566,17 +930,16 @@ export function createScene({ canvas, films, reducedMotion, isTouch }) {
     document.documentElement.addEventListener("pointerleave", resetPointer);
   }
   resize();
-  positionCamera(restingCamera, 1, 0, 0, 0);
   setProgress(progress);
   renderer.setAnimationLoop(frame);
 
   return {
     renderer, scene, camera, cards, setProgress, raycastCard, setHovered, setDim,
     figureLookAt(target) {
-      aimingHead = target !== null;
+      aimingHead = target != null;
       if (target) headTarget.copy(target);
     },
-    ensureTexture, nearestCardForFilm, highlightedCard, pullTarget,
+    ensureTexture, nearestCardForFilm, highlightedCard, pullTarget, cardScreenRect,
     onFrame(cb) { frameHooks.add(cb); },
     offFrame(cb) { frameHooks.delete(cb); },
     setParallaxEnabled, resize, dispose,

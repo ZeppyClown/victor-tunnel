@@ -1,0 +1,127 @@
+{
+  "owner": "Victor Chua",
+  "siteName": "Victor Chua — Selected work",
+  "contact": {
+    "email": "victorchua865@gmail.com",
+    "github": "https://github.com/ZeppyClown",
+    "linkedin": "https://linkedin.com/in/vicchua123"
+  },
+  "mainSite": "https://zeppyclown.github.io/",
+  "projects": [
+    {
+      "id": "bookshelf",
+      "title": "Victor’s Bookshelf",
+      "year": 2026,
+      "category": "Web",
+      "blurb": "My books as a shelf of spines and covers. Filter by read or recommended, write reviews, and add a book while Gemini finds its details.",
+      "poster": "posters/bookshelf.jpg",
+      "url": "https://zeppyclown.github.io/victor-bookshelf/",
+      "live": "https://zeppyclown.github.io/victor-bookshelf/",
+      "links": [
+        {
+          "label": "Code on GitHub",
+          "url": "https://github.com/ZeppyClown/victor-bookshelf"
+        }
+      ],
+      "accent": "#1f3fb0"
+    },
+    {
+      "id": "ai-dungeon-master",
+      "title": "AI Dungeon Master — system design",
+      "year": 2026,
+      "category": "System design",
+      "blurb": "Slides on how an AI Dungeon Master works: a live GPT storyteller, characters who remember, rules lookup (RAG), state the model does not own.",
+      "poster": "posters/ai-dungeon-master.jpg",
+      "url": "https://zeppyclown.github.io/dnd-system-design-slides/",
+      "live": "https://zeppyclown.github.io/dnd-system-design-slides/",
+      "links": [
+        {
+          "label": "Code on GitHub",
+          "url": "https://github.com/ZeppyClown/dnd-system-design-slides"
+        }
+      ],
+      "accent": "#d8bd81",
+      "todo": [
+        "Confirm Victor's role: the deck says \"How our AI Dungeon Master works\" (a team project), and the portfolio does not mention it yet."
+      ]
+    },
+    {
+      "id": "drum-hub",
+      "title": "Drum Hub",
+      "year": 2026,
+      "category": "Project / solo",
+      "blurb": "A desktop app for young drum students and their teachers that reads a page of drum sheet music into a score you can edit and play back.",
+      "poster": "posters/drum-hub.jpg",
+      "url": "https://github.com/ZeppyClown/drum-score-reader",
+      "live": null,
+      "links": [
+        {
+          "label": "Model on Hugging Face",
+          "url": "https://huggingface.co/Icyautumn/drum-omr-mobilenetv3"
+        }
+      ],
+      "accent": "#f3cb45"
+    },
+    {
+      "id": "translation-tool",
+      "title": "Translation tool that keeps the translator in charge",
+      "year": 2025,
+      "category": "Research",
+      "blurb": "A prototype where a translator picks between several AI suggestions per phrase, and a later edit updates the earlier ones.",
+      "poster": "posters/translation-tool.jpg",
+      "url": null,
+      "live": null,
+      "links": [],
+      "accent": "#e4462e",
+      "todo": [
+        "No public link on the portfolio: add a demo, poster or paper URL if one can be shared (it was deployed on AWS Amplify)."
+      ]
+    },
+    {
+      "id": "vlm-finetune",
+      "title": "Fine-tuning a vision-language model",
+      "year": null,
+      "category": "Coursework / NTU",
+      "blurb": "Fine-tuned Gemma 3 (4B) with QLoRA, loaded in 4-bit on a single Colab GPU, to write short programs from images.",
+      "poster": "posters/vlm-finetune.jpg",
+      "url": null,
+      "live": null,
+      "links": [],
+      "accent": "#cdc3f6",
+      "todo": [
+        "Year not given on the portfolio.",
+        "No public link: add a repo or notebook URL if one exists."
+      ]
+    },
+    {
+      "id": "musicbase",
+      "title": "MusicBase",
+      "year": 2022,
+      "category": "App",
+      "blurb": "A Flutter and Firebase app for music teachers to manage lessons and students. At its peak 10 teachers and 50 students used it.",
+      "poster": "posters/musicbase.jpg",
+      "url": null,
+      "live": null,
+      "links": [],
+      "accent": "#f6b9c6",
+      "todo": [
+        "No public link: the app is retired; add a repo URL if it is public."
+      ]
+    },
+    {
+      "id": "pytorch-workshop",
+      "title": "PyTorch workshop for 207 students",
+      "year": 2025,
+      "category": "Teaching",
+      "blurb": "Designed and led a workshop on linear regression and neural networks for NTU's Turing AI Scholars and the MLDA club.",
+      "poster": "posters/pytorch-workshop.jpg",
+      "url": null,
+      "live": null,
+      "links": [],
+      "accent": "#2350e6",
+      "todo": [
+        "No public link: add the slides or notebooks URL if they can be shared."
+      ]
+    }
+  ]
+}

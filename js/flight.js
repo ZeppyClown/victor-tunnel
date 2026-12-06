@@ -96,7 +96,7 @@ export function createFlight({ sceneApi, trackEl, reducedMotion, onChapterChange
     getProgress: () => state.progress,
     getChapter: () => chapter,
     goTo,
-    nudge(delta) { goTo(state.progress + delta); },
+    nudge(delta) { goTo((trigger ? trigger.progress : state.progress) + delta); },
     disable,
     enable,
     destroy() {

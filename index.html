@@ -3,11 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Victor Chua — Filmography</title>
-  <meta name="description" content="Victor Chua — Filmography. Fly down a tunnel lined with film cards, arrive at a lit floor, and pull a film off the wall.">
+  <title>Victor Chua — Selected work</title>
+  <meta name="description" content="Victor Chua — selected work. Fly down a tunnel lined with project cards, arrive at a lit floor, and pull one off the wall to open it as a live preview.">
+  <meta name="author" content="Victor Chua">
+  <meta property="og:title" content="Victor Chua — Selected work">
+  <meta property="og:description" content="Fly through the work. At the floor, pull one off the wall.">
+  <meta property="og:type" content="website">
   <meta name="theme-color" content="#050505">
   <meta name="color-scheme" content="dark">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23050505'/%3E%3Crect x='10' y='7' width='12' height='16' fill='none' stroke='%23d9a441' stroke-width='1.5'/%3E%3Cellipse cx='16' cy='26.5' rx='9' ry='1.6' fill='%23d9c39a'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23050505'/%3E%3Crect x='6' y='9' width='20' height='12.5' fill='none' stroke='%23d9a441' stroke-width='1.5'/%3E%3Cellipse cx='16' cy='26.5' rx='9' ry='1.6' fill='%23d9c39a'/%3E%3C/svg%3E">
 
   <script>
     // Before first paint: flag JS, returning visitors (skip the intro),
@@ -16,9 +20,9 @@
       root.classList.remove("no-js");
       root.classList.add("js");
       try {
-        if (sessionStorage.getItem("lv-intro-seen") === "1") root.classList.add("intro-seen");
+        if (sessionStorage.getItem("vc-intro-seen") === "1") root.classList.add("intro-seen");
       } catch (e) {}
-      if (/^#film-/.test(location.hash)) root.classList.add("intro-seen");
+      if (location.hash.length > 1) root.classList.add("intro-seen"); // deep link to a project
       if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) root.classList.add("reduced-motion");
       if (location.protocol === "file:") root.classList.add("boot-failed");
     })(document.documentElement);
@@ -42,7 +46,7 @@
 <body>
   <!-- The 3D stage (Three.js). Fixed full-viewport; the scroll track below gives it scroll length. -->
   <div class="stage" id="stage" tabindex="-1" role="img"
-       aria-label="A tunnel lined with film cards. Scroll to fly to the floor, then click a card to pull it off the wall. Press I for the film index or L for a plain list.">
+       aria-label="A tunnel lined with project cards. Scroll to fly to the floor, then click a card to pull it off the wall. Press I for the project index or L for a plain list.">
     <canvas id="scene-canvas"></canvas>
   </div>
   <div class="vignette" aria-hidden="true"></div>
@@ -52,77 +56,86 @@
   <div class="dim" data-dim aria-hidden="true"></div>
   <div class="dim-catcher" data-dim-catcher aria-hidden="true"></div>
 
+  <!-- Live preview: pull.js lays an <iframe> exactly over the pulled card's on-screen rectangle. -->
+  <div class="live" data-live hidden>
+    <p class="live-badge" data-live-badge><span class="live-dot" aria-hidden="true"></span><span data-live-label>Live preview</span></p>
+    <div class="live-frame" data-live-frame></div>
+  </div>
+
   <header class="hud">
     <button type="button" class="hud-wordmark" data-action="home" aria-label="Victor Chua — back to the start of the tunnel">Victor Chua</button>
     <nav class="hud-actions" aria-label="Views">
-      <button type="button" class="hud-btn hud-btn--list" data-action="list" hidden
-              aria-controls="list-view" aria-expanded="false" aria-keyshortcuts="L">View as list</button>
-      <button type="button" class="hud-btn" data-action="index"
-              aria-controls="index-panel" aria-expanded="false" aria-keyshortcuts="I">Index</button>
+      <button type="button" class="hud-btn hud-btn--list" data-action="list"
+              aria-controls="list-view" aria-expanded="false" aria-keyshortcuts="L">List</button>
+      <div class="index-wrap">
+        <button type="button" class="hud-btn" data-action="index"
+                aria-controls="index-panel" aria-expanded="false" aria-keyshortcuts="I">Index</button>
+        <!-- Compact project index, directly under the button. -->
+        <div class="index" id="index-panel" data-index inert>
+          <p class="index-count" data-index-count></p>
+          <ol class="index-list" data-index-list aria-label="Projects"></ol>
+        </div>
+      </div>
       <button type="button" class="hud-btn" data-action="sound" aria-pressed="false" hidden>Sound off</button>
     </nav>
   </header>
 
-  <!-- Chapter caption (bottom-right). Copy per SPEC §5. -->
+  <!-- Chapter caption (bottom-right). Copy per SPEC-v3 §9. -->
   <div class="caption" data-caption aria-live="polite">
     <p class="caption-counter" data-caption-counter>01 / 03</p>
     <p class="caption-headline" data-caption-headline>Fly through the work.</p>
-    <p class="caption-line" data-caption-line>Every film, tiled on the walls of a dark tunnel.</p>
+    <p class="caption-line" data-caption-line>Every card is something I built.</p>
   </div>
 
-  <p class="hint" data-hint>Click a card to pull it off the wall — ← → to browse</p>
+  <!-- Bottom-left: the ch03 hint above the contact links. -->
+  <div class="corner" data-corner>
+    <p class="hint" data-hint>Click a card to pull it off the wall — ← → to browse</p>
+    <nav class="contact" data-contact aria-label="Contact" hidden></nav>
+  </div>
 
-  <!-- Detail UI for the pulled card. -->
+  <!-- Detail UI for the pulled card (bottom-right). -->
   <section class="detail" id="detail" data-detail aria-labelledby="detail-title" tabindex="-1" hidden>
     <div class="detail-inner">
       <div class="detail-top" data-detail-item>
-        <p class="detail-counter" data-detail-counter aria-label="">01 / 12</p>
-        <button type="button" class="detail-close" data-action="close-detail" aria-label="Close and return the card to the wall" aria-keyshortcuts="Escape">×</button>
+        <p class="detail-counter" data-detail-counter aria-label="">01 / 07</p>
+        <div class="detail-controls">
+          <button type="button" class="detail-arrow" data-action="prev" aria-label="Previous project" aria-keyshortcuts="ArrowLeft">←</button>
+          <button type="button" class="detail-arrow" data-action="next" aria-label="Next project" aria-keyshortcuts="ArrowRight">→</button>
+          <button type="button" class="detail-close" data-action="close-detail" aria-label="Close and return the card to the wall" aria-keyshortcuts="Escape">×</button>
+        </div>
       </div>
       <h2 class="detail-title" id="detail-title" data-detail-item data-detail-title>—</h2>
       <p class="detail-category" data-detail-item data-detail-category></p>
-      <p class="detail-blurb" data-detail-item data-detail-blurb></p>
+      <blockquote class="detail-blurb" data-detail-item data-detail-blurb></blockquote>
       <div class="detail-actions" data-detail-item>
         <a class="detail-link detail-link--step" data-detail-step href="#">Step inside <span aria-hidden="true">→</span></a>
         <a class="detail-link detail-link--tab" data-detail-tab href="#" target="_blank" rel="noopener">Open in a new tab <span aria-hidden="true">↗</span></a>
         <p class="detail-pending" data-detail-pending hidden>Link coming soon.</p>
       </div>
-      <div class="detail-nav" data-detail-item>
-        <button type="button" class="detail-arrow" data-action="prev" aria-label="Previous film" aria-keyshortcuts="ArrowLeft">←</button>
-        <button type="button" class="detail-arrow" data-action="next" aria-label="Next film" aria-keyshortcuts="ArrowRight">→</button>
-      </div>
+      <ul class="detail-links" data-detail-item data-detail-links aria-label="More links"></ul>
     </div>
   </section>
-
-  <!-- Index panel (from the right). -->
-  <aside class="index" id="index-panel" role="dialog" aria-modal="true" aria-labelledby="index-title" inert>
-    <div class="index-head">
-      <h2 class="panel-title" id="index-title">Index</h2>
-      <button type="button" class="panel-close" data-action="close-index" aria-label="Close the index">×</button>
-    </div>
-    <p class="panel-count" data-index-count></p>
-    <ol class="index-list" data-index-list></ol>
-  </aside>
 
   <!-- List view: plain grid. Also the page itself when 3D can't run. -->
   <section class="list-view" id="list-view" role="dialog" aria-modal="true" aria-labelledby="list-title" inert>
     <div class="list-head">
       <div>
         <h2 class="list-title" id="list-title" tabindex="-1">Victor Chua</h2>
-        <p class="list-sub" data-list-count>Filmography</p>
+        <p class="list-sub" data-list-count>Selected work</p>
       </div>
       <button type="button" class="panel-close" data-action="close-list" aria-label="Close the list and return to the tunnel">×</button>
     </div>
     <p class="list-note" data-list-note hidden></p>
     <ul class="list-grid" data-list-grid></ul>
+    <nav class="contact contact--list" data-list-contact aria-label="Contact" hidden></nav>
   </section>
 
   <!-- First-visit intro (once per session). The scene renders, dimmed, behind it. -->
   <div class="intro" data-intro role="dialog" aria-modal="true" aria-labelledby="intro-title" aria-describedby="intro-desc" hidden>
     <div class="intro-inner">
       <h1 class="intro-title" id="intro-title">Victor Chua</h1>
-      <p class="intro-sub">Filmography</p>
-      <p class="intro-desc" id="intro-desc">Scroll to fly through the films. At the floor, pull one off the wall.</p>
+      <p class="intro-sub">Selected work</p>
+      <p class="intro-desc" id="intro-desc">Scroll to fly through the work. At the floor, pull one off the wall.</p>
       <button type="button" class="intro-enter" data-action="enter">Enter</button>
     </div>
   </div>
@@ -130,84 +143,68 @@
   <div class="tooltip" data-tooltip aria-hidden="true"></div>
   <p class="visually-hidden" aria-live="polite" data-announcer></p>
 
-  <!-- Shown when the site is opened from disk or the film list can't load. -->
+  <!-- Shown when the site is opened from disk or the project list can't load. -->
   <div class="status" data-status role="alert" hidden>
     <div class="status-inner">
       <h2 class="status-title">This page has to be served</h2>
-      <p class="status-body" data-status-body>Opened straight from disk (file://), the browser blocks the scripts and the film list.</p>
+      <p class="status-body" data-status-body>Opened straight from disk (file://), the browser blocks the scripts and the project list.</p>
       <p class="status-body">From this folder run <code>npx http-server .</code> (or any static server) and open the address it prints.</p>
-      <a class="status-link" href="https://zeppyclown.github.io/victor-bookshelf/">Meanwhile, see the films on the shelf <span aria-hidden="true">↗</span></a>
+      <a class="status-link" href="https://zeppyclown.github.io/">Meanwhile, visit the main site <span aria-hidden="true">↗</span></a>
     </div>
   </div>
 
   <noscript>
     <main class="noscript">
       <h1 class="noscript-title">Victor Chua</h1>
-      <p class="noscript-sub">Filmography</p>
-      <!-- NOSCRIPT_FILMS:START — generated from data/films.json by `node scripts/build-noscript.mjs`. Do not edit by hand. -->
+      <p class="noscript-sub">Selected work</p>
+      <!-- NOSCRIPT_FILMS:START — generated from data/projects.json by `node scripts/build-noscript.mjs`. Do not edit by hand. -->
       <ul class="noscript-list">
-        <li id="film-01">
-          <h2><a href="https://zeppyclown.github.io/victor-bookshelf/">The Silent Valley</a></h2>
-          <p class="noscript-meta">1958 · Drama</p>
-          <p>A schoolteacher returns to the mountain village that exiled her father, and finds the valley has kept every one of its secrets.</p>
+        <li id="bookshelf">
+          <h2><a href="https://zeppyclown.github.io/victor-bookshelf/">Victor’s Bookshelf</a></h2>
+          <p class="noscript-meta">2026 · Web</p>
+          <p>My books as a shelf of spines and covers. Filter by read or recommended, write reviews, and add a book while Gemini finds its details.</p>
+          <p class="noscript-links"><a href="https://github.com/ZeppyClown/victor-bookshelf">Code on GitHub</a></p>
         </li>
-        <li id="film-02">
-          <h2><a href="https://zeppyclown.github.io/victor-bookshelf/">The Blue Hour</a></h2>
-          <p class="noscript-meta">1962 · Romance</p>
-          <p>Over one long evening in a harbour town, a widow and a stranger trade small lies until the light runs out.</p>
+        <li id="ai-dungeon-master">
+          <h2><a href="https://zeppyclown.github.io/dnd-system-design-slides/">AI Dungeon Master — system design</a></h2>
+          <p class="noscript-meta">2026 · System design</p>
+          <p>Slides on how an AI Dungeon Master works: a live GPT storyteller, characters who remember, rules lookup (RAG), state the model does not own.</p>
+          <p class="noscript-links"><a href="https://github.com/ZeppyClown/dnd-system-design-slides">Code on GitHub</a></p>
         </li>
-        <li id="film-03">
-          <h2><a href="https://zeppyclown.github.io/victor-bookshelf/">River of Salt</a></h2>
-          <p class="noscript-meta">1964 · Drama</p>
-          <p>Two brothers drag a salt barge downriver to a city that no longer wants anything they carry.</p>
+        <li id="drum-hub">
+          <h2><a href="https://github.com/ZeppyClown/drum-score-reader">Drum Hub</a></h2>
+          <p class="noscript-meta">2026 · Project / solo</p>
+          <p>A desktop app for young drum students and their teachers that reads a page of drum sheet music into a score you can edit and play back.</p>
+          <p class="noscript-links"><a href="https://huggingface.co/Icyautumn/drum-omr-mobilenetv3">Model on Hugging Face</a></p>
         </li>
-        <li id="film-04">
-          <h2><a href="https://zeppyclown.github.io/victor-bookshelf/">The Last Summer</a></h2>
-          <p class="noscript-meta">1966 · Drama</p>
-          <p>The summer before the dam floods their village, three friends set fire to everything they cannot take with them.</p>
+        <li id="translation-tool">
+          <h2><span>Translation tool that keeps the translator in charge</span></h2>
+          <p class="noscript-meta">2025 · Research</p>
+          <p>A prototype where a translator picks between several AI suggestions per phrase, and a later edit updates the earlier ones.</p>
         </li>
-        <li id="film-05">
-          <h2><a href="https://zeppyclown.github.io/victor-bookshelf/">The Green Road</a></h2>
-          <p class="noscript-meta">1969 · Mystery</p>
-          <p>A surveyor mapping a forest road keeps finding the same footprints, always one day ahead of him.</p>
+        <li id="vlm-finetune">
+          <h2><span>Fine-tuning a vision-language model</span></h2>
+          <p class="noscript-meta">Coursework / NTU</p>
+          <p>Fine-tuned Gemma 3 (4B) with QLoRA, loaded in 4-bit on a single Colab GPU, to write short programs from images.</p>
         </li>
-        <li id="film-06">
-          <h2><a href="https://zeppyclown.github.io/victor-bookshelf/">Noon in Ashes</a></h2>
-          <p class="noscript-meta">1971 · Western</p>
-          <p>A rider crosses a white desert to settle an old debt, and learns too late who sent him.</p>
+        <li id="musicbase">
+          <h2><span>MusicBase</span></h2>
+          <p class="noscript-meta">2022 · App</p>
+          <p>A Flutter and Firebase app for music teachers to manage lessons and students. At its peak 10 teachers and 50 students used it.</p>
         </li>
-        <li id="film-07">
-          <h2><a href="https://zeppyclown.github.io/victor-bookshelf/">The Observer</a></h2>
-          <p class="noscript-meta">1973 · Thriller</p>
-          <p>A night watchman begins to suspect that the building he guards has started watching him back.</p>
-        </li>
-        <li id="film-08">
-          <h2><a href="https://zeppyclown.github.io/victor-bookshelf/">The Fallen Birds</a></h2>
-          <p class="noscript-meta">1975 · Drama</p>
-          <p>When the birds stop singing over a frontier town, the mayor’s daughter is the only one who goes looking for the reason.</p>
-        </li>
-        <li id="film-09">
-          <h2><a href="https://zeppyclown.github.io/victor-bookshelf/">Light in the Storm</a></h2>
-          <p class="noscript-meta">1978 · Drama</p>
-          <p>A lighthouse keeper and his son wait out a three-day storm with a shipwrecked sailor who will not give his name.</p>
-        </li>
-        <li id="film-10">
-          <h2><a href="https://zeppyclown.github.io/victor-bookshelf/">The Long Tide</a></h2>
-          <p class="noscript-meta">1981 · Drama</p>
-          <p>A fisherman’s wife counts the tides on the harbour wall while her husband’s boat fails to come home.</p>
-        </li>
-        <li id="film-11">
-          <h2><a href="https://zeppyclown.github.io/victor-bookshelf/">A Quiet War</a></h2>
-          <p class="noscript-meta">1985 · Comedy</p>
-          <p>Two neighbours fight a silent war over a garden wall for thirty years, and neither will say how it began.</p>
-        </li>
-        <li id="film-12">
-          <h2><a href="https://zeppyclown.github.io/victor-bookshelf/">Red Door</a></h2>
-          <p class="noscript-meta">1989 · Thriller</p>
-          <p>A projectionist follows a reel of unknown film through the corridors of a cinema on its final night.</p>
+        <li id="pytorch-workshop">
+          <h2><span>PyTorch workshop for 207 students</span></h2>
+          <p class="noscript-meta">2025 · Teaching</p>
+          <p>Designed and led a workshop on linear regression and neural networks for NTU's Turing AI Scholars and the MLDA club.</p>
         </li>
       </ul>
       <!-- NOSCRIPT_FILMS:END -->
+      <p class="noscript-more">
+        <a href="mailto:victorchua865@gmail.com">Email</a> ·
+        <a href="https://github.com/ZeppyClown">GitHub</a> ·
+        <a href="https://linkedin.com/in/vicchua123">LinkedIn</a> ·
+        <a href="https://zeppyclown.github.io/">Main site ↗</a>
+      </p>
     </main>
   </noscript>
 
