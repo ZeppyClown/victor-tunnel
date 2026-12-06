@@ -26,7 +26,7 @@ const isSafeUrl = (url) => typeof url === "string" && /^https?:/i.test(url.trim(
 
 function renderFilm(film) {
   const title = film.title ? escapeHtml(film.title) : "Untitled (title to confirm)";
-  const meta = [film.year, film.role].filter((v) => v != null && v !== "").map(escapeHtml).join(" · ");
+  const meta = [film.year, film.category].filter((v) => v != null && v !== "").map(escapeHtml).join(" · ");
   const name = isSafeUrl(film.url)
     ? `<a href="${escapeHtml(film.url)}">${title}</a>`
     : `<span>${title}</span>`;
@@ -41,15 +41,20 @@ function renderFilm(film) {
     .join("\n");
 }
 
-const [html, raw] = await Promise.all([readFile(htmlPath, "utf8"), readFile(dataPath, "utf8")]);
+const html = await readFile(htmlPath, "utf8").catch(() => null);
+if (html === null) {
+  console.log("build-noscript: index.html not found; nothing changed (no-op)");
+  process.exit(0);
+}
+const raw = await readFile(dataPath, "utf8");
 const data = JSON.parse(raw);
 const films = Array.isArray(data.films) ? data.films : [];
 
 const startMatch = html.match(START);
 const endIndex = html.indexOf(END);
 if (!startMatch || endIndex === -1 || endIndex < startMatch.index) {
-  console.error("build-noscript: NOSCRIPT_FILMS:START / END markers not found in index.html");
-  process.exit(1);
+  console.log("build-noscript: NOSCRIPT_FILMS:START / END markers not found in index.html; nothing changed (no-op)");
+  process.exit(0);
 }
 
 const block = [

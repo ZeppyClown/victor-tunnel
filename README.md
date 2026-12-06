@@ -1,8 +1,8 @@
-# Leon Vasari — Card Tunnel Portfolio
+# Leon Vasari — card tunnel
 
-A static portfolio site: Leon Vasari's films as cards flying through a 3D tunnel,
-driven by wheel, touch-drag or keyboard. Vanilla HTML/CSS/JS with ES modules and
-[GSAP](https://gsap.com) (core only). No build step.
+A static portfolio site: a 3D tunnel of film-poster cards (Three.js + GSAP ScrollTrigger).
+Scroll to **fly** down the card-lined cylinder, **arrive** on a lit floor, then **pull** a card
+out of the wall to see the film's details. No bundler — plain ES modules with an import map.
 
 ## Run locally
 
@@ -10,42 +10,36 @@ driven by wheel, touch-drag or keyboard. Vanilla HTML/CSS/JS with ES modules and
 npm install && npm run serve
 ```
 
-Then open <http://localhost:8080>.
-
-> Opening `index.html` directly (`file://`) will **not** work: the site uses
-> `fetch()` for `data/films.json` and ES modules, both blocked on `file://`.
-> Any static server works (`python3 -m http.server`, etc.).
-
-`npm install` is only needed for the dev server; `vendor/gsap/` and `fonts/` are
-already committed.
+Open http://localhost:8080. The site must be served over HTTP; opening `index.html`
+via `file://` will not work (ES modules and the import map are blocked).
 
 ## Add a film
 
-1. Add one entry to `data/films.json` (see the schema in `SPEC.md` §2).
-2. Put its poster at `posters/<id>.jpg` (portrait, ~4:5), e.g. `posters/film-13.jpg`.
-   With no poster (`"poster": null`) a title card is rendered instead.
+1. Add an entry to `data/films.json`.
+2. Add its poster as `posters/<id>.jpg` (`<id>` matches the entry's `id`).
+3. Regenerate the no-JS fallback: `node scripts/build-noscript.mjs`
 
-## Keyboard shortcuts
+## Keyboard
 
 | Key | Action |
-|---|---|
-| `↑` / `↓` or `k` / `j` | Fly to previous / next film |
-| `Enter` | Open selected film in a new tab |
-| `/` | Focus the index filter |
-| `L` | Toggle list view |
-| `I` | Toggle index panel |
-| `0` | Return to tunnel start |
-| `Esc` | Close panels and clear selection |
+| --- | --- |
+| ArrowUp / ArrowDown | Fly forward / back |
+| ArrowLeft / ArrowRight | Browse previous / next film |
+| Enter | Pull the card |
+| I | Open the index |
+| L | Open the list |
+| Esc | Close the open panel / release the card |
+| 0 | Back to start |
 
-Deep link to a film with `index.html#film-03`.
+## Vendored libraries
 
-## Deploy to GitHub Pages
+- `vendor/three/` — three.js ESM build (`three.module.js` + `three.core.js`), MIT.
+- `vendor/gsap/` — GSAP core, CSSPlugin and ScrollTrigger (+ Observer).
+- `fonts/` — Bodoni Moda, Inter, Space Mono (WOFF2, OFL; see `fonts/LICENSE.txt`).
 
-The site is plain static files. Commit everything except `node_modules/`
-(`vendor/` and `fonts/` must be committed), then enable Pages for the branch/folder
-in the repository settings. No server or build step needed.
+To refresh after `npm update`, re-copy the files from `node_modules/three/build/` and `node_modules/gsap/`.
 
-## Credits
+## Deploy
 
-Fonts: Space Grotesk, Inter, Space Mono (SIL OFL 1.1, see `fonts/LICENSE.txt`).
-Animation: GSAP (see `vendor/gsap/LICENSE.txt`).
+Push to `main`; GitHub Pages serves the repo root at
+https://zeppyclown.github.io/leon-vasari-tunnel/

@@ -1,92 +1,92 @@
-// js/ui.js — portfolio chrome around the tunnel (SPEC §7, §9; CONTRACT "ui.js").
+// js/ui.js — DOM chrome around the 3D stage (SPEC §7, §10).
 //
-// Owns: intro, HUD readout, index panel + filter, list view, footer, tooltip,
-// keyboard shortcuts, deep links, and pausing the tunnel while overlays are open.
+// HUD, chapter caption, ch03 hint, hover tooltip + tap-to-pull, index panel,
+// list view (also the no-WebGL page), intro, sound, keyboard, deep links.
 //
-// The tunnel callbacks are exported as `tunnelCallbacks` so main.js can pass
-// them straight into createTunnel(); they only touch static DOM from
-// index.html, so they are safe to call before initUI() runs.
+// `onChapterChange` and `pullCallbacks` are exported so main.js can hand them
+// to createFlight / createPull before initUI runs; they only touch static DOM.
 
 const INTRO_KEY = "lv-intro-seen";
-const DEFAULT_ACCENT = "#8b5cf6";
+const TAP_DISTANCE = 8;
+const TAP_TIME = 300;
+
+const CHAPTERS = {
+  1: { counter: "01 / 03", headline: "Fly through the work.", line: "Every film, tiled on the walls of a dark tunnel." },
+  2: { counter: "02 / 03", headline: "Arrive at the floor.", line: "The tunnel opens. One lit floor, one visitor, the work all around." },
+  3: { counter: "03 / 03", headline: "Pull one off the wall.", line: "At the floor, a card lifts out and comes forward to meet you." },
+};
 
 const $ = (selector, root = document) => root.querySelector(selector);
-
 const root = document.documentElement;
 
 const el = {
-  stage: $(".spotlight"),
-  hudTitle: $("[data-hud-title]"),
-  hudYear: $("[data-hud-year]"),
-  hudCounter: $("[data-hud-counter]"),
-  hudIndex: $("[data-hud-index]"),
-  hudTotal: $("[data-hud-total]"),
-  hudProgress: $("[data-hud-progress]"),
-  wordmark: $(".hud-wordmark"),
+  stage: $("#stage"),
+  canvas: $("#scene-canvas"),
+  wordmark: $('[data-action="home"]'),
   indexBtn: $('.hud-btn[data-action="index"]'),
   listBtn: $('.hud-btn[data-action="list"]'),
-  scrim: $("[data-scrim]"),
-  index: $("#film-index"),
+  soundBtn: $('.hud-btn[data-action="sound"]'),
+  caption: $("[data-caption]"),
+  captionCounter: $("[data-caption-counter]"),
+  captionHeadline: $("[data-caption-headline]"),
+  captionLine: $("[data-caption-line]"),
+  hint: $("[data-hint]"),
+  detail: $("[data-detail]"),
+  catcher: $("[data-dim-catcher]"),
+  index: $("#index-panel"),
   indexList: $("[data-index-list]"),
-  indexEmpty: $("[data-index-empty]"),
   indexCount: $("[data-index-count]"),
-  filter: $("#index-filter-input"),
-  list: $("#film-list"),
+  list: $("#list-view"),
   listGrid: $("[data-list-grid]"),
   listCount: $("[data-list-count]"),
-  intro: $(".intro"),
-  introEnter: $('.intro [data-action="enter"]'),
+  listNote: $("[data-list-note]"),
+  listTitle: $("#list-title"),
+  intro: $("[data-intro]"),
+  introEnter: $('[data-intro] [data-action="enter"]'),
   tooltip: $("[data-tooltip]"),
-  tooltipText: $("[data-tooltip-text]"),
-  tooltipHint: $("[data-tooltip-hint]"),
   announcer: $("[data-announcer]"),
   status: $("[data-status]"),
   statusBody: $("[data-status-body]"),
-  shelfLinks: document.querySelectorAll("[data-shelf-link]"),
-  contactLink: $("[data-contact-link]"),
 };
 
 const state = {
-  tunnel: null,
+  ready: false,
+  mode: "3d",             // "3d" | "list"
   films: [],
   byId: new Map(),
-  nearestId: null,
-  selectedId: null,
-  progress: -1,
-  introOpen: false,
+  sceneApi: null,
+  flight: null,
+  pull: null,
+  reducedMotion: false,
+  isTouch: false,
+  chapter: 0,
   panel: null,            // null | "index" | "list"
-  returnFocus: null,      // element to refocus when a panel closes
-  tooltipVisible: false,
-  hover: null,            // { film, atPlane }
-  ready: false,           // films loaded and initUI() has run
-  pendingList: false,     // L pressed (or List clicked) while films were loading
+  introOpen: false,
+  returnFocus: null,
+  hovered: null,
+  pulledId: null,
 };
 
 // ---------------------------------------------------------------------------
-// Small helpers
+// Helpers
 // ---------------------------------------------------------------------------
 
 const pad2 = (n) => String(n).padStart(2, "0");
 const titleOf = (film) => film?.title || "Untitled";
-const accentOf = (film) =>
-  typeof film?.accent === "string" && /^#[0-9a-f]{3,8}$/i.test(film.accent) ? film.accent : DEFAULT_ACCENT;
-const isSafeUrl = (url) => typeof url === "string" && /^(https?:|mailto:)/i.test(url.trim());
+const isComposing = (e) => e.isComposing || e.keyCode === 229; // IME
+const isTypingTarget = (t) =>
+  t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-/** A film's url if it is an absolute http(s) URL, else null (mirrors tunnel.js safeFilmUrl). */
 function safeFilmUrl(film) {
   const raw = typeof film?.url === "string" ? film.url.trim() : "";
   if (!raw) return null;
   try {
-    const url = new URL(raw);
+    const url = new URL(raw, location.href);
     return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
   } catch {
     return null;
   }
 }
-
-/** IME composition keystrokes (keyCode 229 covers browsers without isComposing). */
-const isComposing = (e) => e.isComposing || e.keyCode === 229;
-const metaOf = (film) => [film.year, film.role].filter((v) => v != null && v !== "").join(" · ");
 
 function h(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -94,285 +94,300 @@ function h(tag, props = {}, ...children) {
     if (value == null || value === false) continue;
     if (key === "class") node.className = value;
     else if (key === "text") node.textContent = value;
-    else if (key === "style") for (const [p, v] of Object.entries(value)) node.style.setProperty(p, v);
+    else if (key === "style") for (const [p, val] of Object.entries(value)) node.style.setProperty(p, val);
     else if (key === "dataset") Object.assign(node.dataset, value);
     else node.setAttribute(key, value === true ? "" : value);
   }
-  for (const child of children.flat()) {
-    if (child != null && child !== false) node.append(child);
-  }
+  for (const child of children.flat()) if (child != null && child !== false) node.append(child);
   return node;
 }
 
 function announce(message) {
   el.announcer.textContent = "";
-  // a fresh text node on the next frame makes screen readers re-read it
   requestAnimationFrame(() => { el.announcer.textContent = message; });
 }
-
-const isTypingTarget = (target) =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
 function focusables(container) {
   return [...container.querySelectorAll(
     'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
-  )].filter((node) => node.offsetParent !== null || node === document.activeElement);
+  )].filter((node) => !node.hidden && node.getClientRects().length > 0);
 }
 
 function focusStage() {
-  el.stage?.focus({ preventScroll: true });
+  el.stage.focus({ preventScroll: true });
+}
+
+const has3d = () => state.mode === "3d" && !!state.pull;
+const overlayOpen = () => state.introOpen || state.panel !== null;
+
+// ---------------------------------------------------------------------------
+// Chapter caption + hint (fired by flight.js)
+// ---------------------------------------------------------------------------
+
+let captionTimer = 0;
+let shownChapter = 0;
+
+function renderCaption(chapter) {
+  const copy = CHAPTERS[chapter];
+  if (!copy) return;
+  shownChapter = chapter;
+  el.captionCounter.textContent = copy.counter;
+  el.captionHeadline.textContent = copy.headline;
+  el.captionLine.textContent = copy.line;
+}
+
+export function onChapterChange(chapter) {
+  state.chapter = chapter;
+  window.clearTimeout(captionTimer);
+  if (!shownChapter) {
+    renderCaption(chapter);
+  } else if (chapter !== shownChapter) {
+    el.caption.classList.add("is-swapping");
+    captionTimer = window.setTimeout(() => {
+      renderCaption(state.chapter);
+      el.caption.classList.remove("is-swapping");
+    }, 300);
+  } else {
+    el.caption.classList.remove("is-swapping");
+  }
+  if (chapter !== 3) clearHover();
+  syncHint();
+}
+
+function syncHint() {
+  const show = state.chapter === 3 && !state.pulledId && !state.introOpen && state.mode === "3d";
+  el.hint.classList.toggle("is-visible", show);
 }
 
 // ---------------------------------------------------------------------------
-// Tunnel callbacks (CONTRACT: onNearestChange / onProgress / onSelect / onHover)
+// Pull callbacks (fired by pull.js)
 // ---------------------------------------------------------------------------
 
-function onNearestChange(film, index, total) {
-  if (!film || film.id === state.nearestId) return;
-  state.nearestId = film.id;
-
-  el.hudTitle.textContent = titleOf(film);
-  el.hudYear.textContent = film.year ?? "";
-  el.hudIndex.textContent = pad2(index + 1);
-  el.hudTotal.textContent = pad2(total);
-  el.hudCounter.setAttribute("aria-label", `Film ${index + 1} of ${total}`);
-
-  // mark the matching index row (cheap: one attribute swap)
-  el.indexList.querySelector('[aria-current="true"]')?.removeAttribute("aria-current");
-  el.indexList.querySelector(`[data-film-id="${CSS.escape(film.id)}"]`)?.setAttribute("aria-current", "true");
-}
-
-function onProgress(fraction) {
-  if (Math.abs(fraction - state.progress) < 0.001) return;
-  state.progress = fraction;
-  el.hudProgress.style.transform = `scaleX(${fraction.toFixed(4)})`;
-}
-
-function onSelect(film) {
-  const id = film?.id ?? null;
-  if (id === state.selectedId) return;
-  state.selectedId = id;
-
+function setHash(id) {
   const base = location.pathname + location.search;
   try {
     history.replaceState(history.state, "", id ? `${base}#${encodeURIComponent(id)}` : base);
-  } catch {
-    /* replaceState can throw in sandboxed frames; the hash is a nicety */
-  }
-
-  if (film) announce(`Selected ${titleOf(film)}${film.year ? `, ${film.year}` : ""}. Press Enter to open.`);
+  } catch { /* sandboxed frames */ }
 }
 
-function onHover(film, info = {}) {
-  if (!film || state.introOpen || state.panel) {
-    state.hover = null;
-    hideTooltip();
-    return;
-  }
-  const atPlane = !!info.atPlane;
-  // tunnel.js reports hover on every pointermove: only rewrite text on change
-  if (state.hover?.film === film && state.hover.atPlane === atPlane && state.tooltipVisible) {
-    scheduleTooltip(info.clientX, info.clientY);
-    return;
-  }
-  state.hover = { film, atPlane };
-  if (atPlane) {
-    el.tooltipText.textContent = film.blurb || titleOf(film);
-    el.tooltipHint.textContent = safeFilmUrl(film) ? "Click to open ↗" : "Link to come";
-  } else {
-    el.tooltipText.textContent = titleOf(film);
-    el.tooltipHint.textContent = "Click to fly here";
-  }
-  showTooltip(info.clientX, info.clientY);
+function markIndexRow(id) {
+  el.indexList.querySelector('[aria-current="true"]')?.removeAttribute("aria-current");
+  if (id) el.indexList.querySelector(`[data-film-id="${CSS.escape(id)}"]`)?.setAttribute("aria-current", "true");
 }
 
-export const tunnelCallbacks = { onNearestChange, onProgress, onSelect, onHover };
+function onOpen(film) {
+  state.pulledId = film.id;
+  clearHover();
+  setHash(film.id);
+  markIndexRow(film.id);
+  syncHint();
+  announce(`${titleOf(film)}${film.year ? `, ${film.year}` : ""}. Use the arrow keys to browse, Escape to put it back.`);
+}
+
+function onClose() {
+  const hadFocus = el.detail.contains(document.activeElement);
+  state.pulledId = null;
+  setHash(null);
+  markIndexRow(null);
+  syncHint();
+  if (hadFocus) focusStage();
+}
+
+export const pullCallbacks = { onOpen, onClose };
 
 // ---------------------------------------------------------------------------
-// Tooltip — follows the pointer while visible
+// Pointer: rAF-throttled hover raycast (chapter 3 only) + tap to pull
 // ---------------------------------------------------------------------------
 
-let tooltipFrame = 0;
-let tooltipX = 0;
-let tooltipY = 0;
+const pointer = { x: 0, y: 0, overStage: false, frame: 0, down: null };
 
-function placeTooltip() {
-  tooltipFrame = 0;
-  const tip = el.tooltip;
-  const w = tip.offsetWidth;
-  const hgt = tip.offsetHeight;
-  const gap = 16;
-  let x = tooltipX + gap;
-  let y = tooltipY + gap + 4;
-  if (x + w > window.innerWidth - 8) x = tooltipX - w - gap;
-  if (y + hgt > window.innerHeight - 8) y = tooltipY - hgt - gap;
-  tip.style.transform = `translate3d(${Math.max(8, x)}px, ${Math.max(8, y)}px, 0)`;
+function canHover() {
+  return has3d() && state.chapter === 3 && !state.pull.isOpen() && !overlayOpen();
 }
 
-function scheduleTooltip(x, y) {
-  if (Number.isFinite(x)) tooltipX = x;
-  if (Number.isFinite(y)) tooltipY = y;
-  if (!tooltipFrame) tooltipFrame = requestAnimationFrame(placeTooltip);
-}
-
-function showTooltip(x, y) {
-  state.tooltipVisible = true;
-  el.tooltip.classList.add("is-visible");
-  scheduleTooltip(x, y);
-}
-
-function hideTooltip() {
-  if (!state.tooltipVisible) return;
-  state.tooltipVisible = false;
+function clearHover() {
+  if (state.hovered) state.sceneApi?.setHovered(null);
+  state.hovered = null;
+  el.stage.classList.remove("is-hovering");
   el.tooltip.classList.remove("is-visible");
 }
 
-window.addEventListener(
-  "pointermove",
-  (e) => { if (state.tooltipVisible) scheduleTooltip(e.clientX, e.clientY); },
-  { passive: true }
-);
-document.addEventListener("pointerleave", hideTooltip);
-window.addEventListener("blur", hideTooltip);
+function hoverFrame() {
+  pointer.frame = 0;
+  if (!pointer.overStage || !canHover()) {
+    clearHover();
+    return;
+  }
+  const card = state.sceneApi.raycastCard(pointer.x, pointer.y);
+  if (card !== state.hovered) {
+    state.hovered = card;
+    state.sceneApi.setHovered(card);
+    el.stage.classList.toggle("is-hovering", !!card);
+    if (card) el.tooltip.textContent = titleOf(card.film);
+    el.tooltip.classList.toggle("is-visible", !!card);
+  }
+  if (card) placeTooltip();
+}
 
-// ---------------------------------------------------------------------------
-// Overlay state → tunnel pause
-// ---------------------------------------------------------------------------
+function placeTooltip() {
+  const tip = el.tooltip;
+  const w = tip.offsetWidth;
+  const hgt = tip.offsetHeight;
+  let x = pointer.x + 16;
+  let y = pointer.y + 20;
+  if (x + w > window.innerWidth - 8) x = pointer.x - w - 16;
+  if (y + hgt > window.innerHeight - 8) y = pointer.y - hgt - 16;
+  tip.style.transform = `translate3d(${Math.max(8, x)}px, ${Math.max(8, y)}px, 0)`;
+}
 
-function syncPaused() {
-  state.tunnel?.setPaused(state.introOpen || state.panel !== null);
+function onPointerMove(e) {
+  if (e.pointerType === "touch") return;
+  pointer.x = e.clientX;
+  pointer.y = e.clientY;
+  pointer.overStage = e.target === el.canvas;
+  if (!pointer.frame) pointer.frame = requestAnimationFrame(hoverFrame);
+}
+
+function onPointerDown(e) {
+  if (e.button !== 0) return;
+  pointer.down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
+}
+
+function isTap(e) {
+  const d = pointer.down;
+  pointer.down = null;
+  if (!d || d.id !== e.pointerId) return false;
+  return Math.hypot(e.clientX - d.x, e.clientY - d.y) < TAP_DISTANCE && performance.now() - d.t < TAP_TIME;
+}
+
+function onStagePointerUp(e) {
+  if (!isTap(e) || !has3d() || overlayOpen() || state.chapter !== 3 || state.pull.isOpen()) return;
+  const card = state.sceneApi.raycastCard(e.clientX, e.clientY);
+  if (card) {
+    clearHover();
+    state.pull.pull(card);
+  }
+}
+
+function onCatcherPointerUp(e) {
+  if (!isTap(e) || !has3d()) return;
+  if (state.pull.hitsOpenCard(e.clientX, e.clientY)) return; // clicking the card itself does nothing
+  state.pull.close();
 }
 
 // ---------------------------------------------------------------------------
-// Intro (once per session)
+// Scroll lock while overlays are open (flight is a ref-counted wrapper)
+// ---------------------------------------------------------------------------
+
+let overlayLocked = false;
+function syncOverlayLock() {
+  const want = has3d() && overlayOpen();
+  if (want === overlayLocked) return;
+  overlayLocked = want;
+  if (want) state.flight.disable();
+  else state.flight.enable();
+}
+
+// ---------------------------------------------------------------------------
+// Intro
 // ---------------------------------------------------------------------------
 
 function introSeen() {
   try { return sessionStorage.getItem(INTRO_KEY) === "1"; } catch { return false; }
 }
 
-function openIntroIfNeeded() {
-  if (introSeen() || root.classList.contains("boot-failed")) {
-    el.intro.hidden = true;
-    state.introOpen = false;
-    return;
-  }
+function markIntroSeen() {
+  try { sessionStorage.setItem(INTRO_KEY, "1"); } catch { /* private mode */ }
+  root.classList.add("intro-seen");
+}
+
+function openIntro() {
   state.introOpen = true;
   el.intro.hidden = false;
   el.introEnter.focus({ preventScroll: true });
+  syncOverlayLock();
+  syncHint();
 }
 
-function closeIntro() {
+function closeIntro({ focus = true } = {}) {
   if (!state.introOpen) return;
   state.introOpen = false;
-  try { sessionStorage.setItem(INTRO_KEY, "1"); } catch { /* private mode */ }
-
-  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (reduce) {
+  markIntroSeen();
+  if (state.reducedMotion) {
     el.intro.hidden = true;
   } else {
     el.intro.classList.add("is-leaving");
-    const done = () => { el.intro.hidden = true; el.intro.classList.remove("is-leaving"); };
-    el.intro.addEventListener("transitionend", done, { once: true });
-    setTimeout(done, 600); // in case transitionend never fires
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      el.intro.hidden = true;
+      el.intro.classList.remove("is-leaving");
+    };
+    el.intro.addEventListener("transitionend", finish, { once: true });
+    window.setTimeout(finish, 700);
   }
-  syncPaused();
-  focusStage();
-}
-
-// The intro button and keyboard (focus trap, Esc/Enter, L) work before the films load.
-el.introEnter.addEventListener("click", closeIntro);
-window.addEventListener("keydown", onKeyDown);
-if (!introSeen() && !root.classList.contains("boot-failed")) {
-  state.introOpen = true;
-  el.introEnter.focus({ preventScroll: true });
+  syncOverlayLock();
+  syncHint();
+  if (focus) focusStage();
 }
 
 // ---------------------------------------------------------------------------
-// Panels: index + list view (mutually exclusive)
+// Panels: index + list (mutually exclusive)
 // ---------------------------------------------------------------------------
 
 const panels = {
-  index: { node: () => el.index, button: () => el.indexBtn },
-  list: { node: () => el.list, button: () => el.listBtn },
+  index: { node: () => el.index, button: () => el.indexBtn, focus: () => el.indexList.querySelector(".index-row") },
+  list: { node: () => el.list, button: () => el.listBtn, focus: () => el.listTitle },
 };
 
 function setPanelDom(name, open) {
-  const node = panels[name].node();
-  node.classList.toggle("is-open", open);
-  node.toggleAttribute("inert", !open);
-  panels[name].button().setAttribute("aria-expanded", String(open));
+  const p = panels[name];
+  p.node().classList.toggle("is-open", open);
+  p.node().toggleAttribute("inert", !open);
+  p.button().setAttribute("aria-expanded", String(open));
 }
 
-function openPanel(name, { focus } = {}) {
-  if (!state.ready) {
-    // Films still loading: remember a list request, ignore the index.
-    if (name === "list") state.pendingList = true;
-    return;
-  }
-  if (!state.tunnel && name === "index") return; // no tunnel to fly
-  if (state.introOpen) closeIntro();
-  if (state.panel === name) {
-    if (focus) focus.focus({ preventScroll: true });
-    return;
-  }
+function openPanel(name) {
+  if (!state.ready || state.mode !== "3d") return;
+  if (name === "index" && !has3d()) return;
+  if (state.introOpen) closeIntro({ focus: false });
+  if (state.panel === name) return;
   if (state.panel) setPanelDom(state.panel, false);
   else state.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-
   state.panel = name;
   setPanelDom(name, true);
-  el.scrim.classList.add("is-visible");
-  hideTooltip();
-  syncPaused();
-
-  const target =
-    focus ||
-    (name === "index" ? el.filter : el.list.querySelector(".panel-close"));
-  // focus after the panel becomes visible (visibility flips synchronously via the class)
+  clearHover();
+  syncOverlayLock();
+  if (name === "list") el.list.scrollTop = 0;
+  const target = name === "index"
+    ? el.indexList.querySelector('[aria-current="true"]') || panels.index.focus()
+    : panels.list.focus();
   target?.focus({ preventScroll: true });
 }
 
 function closePanel({ restoreFocus = true } = {}) {
-  if (!state.panel) return;
-  if (!state.tunnel && state.panel === "list") return; // the list is the fallback page
-  const closing = state.panel;
-  setPanelDom(closing, false);
+  if (!state.panel || state.mode !== "3d") return;
+  setPanelDom(state.panel, false);
   state.panel = null;
-  el.scrim.classList.remove("is-visible");
-  syncPaused();
-
-  if (restoreFocus) {
-    const back = state.returnFocus;
-    state.returnFocus = null;
-    if (back && back.isConnected && back !== document.body && !back.closest("[inert]")) {
-      back.focus({ preventScroll: true });
-    } else {
-      focusStage();
-    }
+  syncOverlayLock();
+  const back = state.returnFocus;
+  state.returnFocus = null;
+  if (!restoreFocus) return;
+  if (back && back.isConnected && back !== document.body && !back.closest("[inert]") && !back.hidden) {
+    back.focus({ preventScroll: true });
+  } else if (state.pull?.isOpen()) {
+    el.detail.focus({ preventScroll: true });
   } else {
-    state.returnFocus = null;
+    focusStage();
   }
 }
 
 function togglePanel(name) {
-  if (!state.ready) {
-    if (name === "list") state.pendingList = !state.pendingList;
-    return;
-  }
   if (state.panel === name) closePanel();
   else openPanel(name);
 }
 
-el.indexBtn.addEventListener("click", () => togglePanel("index"));
-el.listBtn.addEventListener("click", () => togglePanel("list"));
-el.scrim.addEventListener("click", () => closePanel());
-document.querySelectorAll('[data-action="close-index"], [data-action="close-list"]').forEach((btn) =>
-  btn.addEventListener("click", () => closePanel())
-);
-el.index.querySelector('.index-foot [data-action="list"]').addEventListener("click", () => openPanel("list"));
-
-// Focus trap-lite: Tab / Shift+Tab wrap inside the open panel or intro.
 function trapTab(e) {
   const container = state.introOpen ? el.intro : state.panel ? panels[state.panel].node() : null;
   if (!container) return;
@@ -384,7 +399,7 @@ function trapTab(e) {
   if (!container.contains(active)) {
     e.preventDefault();
     first.focus();
-  } else if (e.shiftKey && active === first) {
+  } else if (e.shiftKey && (active === first || active === container)) {
     e.preventDefault();
     last.focus();
   } else if (!e.shiftKey && active === last) {
@@ -399,237 +414,230 @@ function trapTab(e) {
 
 function buildIndex(films) {
   const rows = films.map((film, i) =>
-    h(
-      "li",
-      {},
-      h(
-        "button",
-        {
-          type: "button",
-          class: "index-row",
-          dataset: { filmId: film.id },
-          style: { "--accent": accentOf(film) },
-          "aria-label": `${titleOf(film)}${film.year ? `, ${film.year}` : ""}${film.role ? `, ${film.role}` : ""}. Fly to this film.`,
-        },
+    h("li", {},
+      h("button", {
+        type: "button",
+        class: "index-row",
+        dataset: { filmId: film.id },
+        "aria-label": `${titleOf(film)}${film.year ? `, ${film.year}` : ""}, ${film.category || "Film"}. Pull it off the wall.`,
+      },
         h("span", { class: "index-row-num", "aria-hidden": "true", text: pad2(i + 1) }),
-        h(
-          "span",
-          { class: "index-row-main" },
-          h("span", { class: "index-row-title", text: titleOf(film) }),
-          film.role ? h("span", { class: "index-row-role", text: film.role }) : null
-        ),
-        h("span", { class: "index-row-year", text: film.year ?? "" })
+        h("span", { class: "index-row-title", text: titleOf(film) }),
+        h("span", { class: "index-row-year", text: film.year ?? "" }),
+        h("span", { class: "index-row-cat", text: film.category || "Film" }),
       )
     )
   );
   el.indexList.replaceChildren(...rows);
-  el.indexCount.textContent = `${films.length} ${films.length === 1 ? "film" : "films"}`;
-
-  if (state.nearestId) {
-    el.indexList
-      .querySelector(`[data-film-id="${CSS.escape(state.nearestId)}"]`)
-      ?.setAttribute("aria-current", "true");
-  }
+  el.indexCount.textContent = `${pad2(films.length)} films`;
 }
 
-function visibleRows() {
-  return [...el.indexList.querySelectorAll("li:not([hidden]) .index-row")];
-}
-
-function applyFilter() {
-  const query = el.filter.value.trim().toLowerCase();
-  let shown = 0;
-  for (const li of el.indexList.children) {
-    const film = state.byId.get(li.firstElementChild.dataset.filmId);
-    const haystack = [film.title, film.year, film.role].filter(Boolean).join(" ").toLowerCase();
-    const match = !query || haystack.includes(query);
-    li.hidden = !match;
-    if (match) shown++;
-  }
-  el.indexEmpty.hidden = shown > 0;
-  el.indexCount.textContent = query
-    ? `${shown} of ${state.films.length} films`
-    : `${state.films.length} ${state.films.length === 1 ? "film" : "films"}`;
-}
-
-function flyTo(id) {
-  if (!state.tunnel || !state.byId.has(id)) return;
-  closePanel({ restoreFocus: false });
-  if (el.filter.value) {
-    el.filter.value = "";
-    applyFilter();
-  }
-  focusStage();
-  state.tunnel.flyToFilm(id);
-}
-
-el.filter.addEventListener("input", applyFilter);
-el.filter.addEventListener("keydown", (e) => {
-  if (isComposing(e)) return;
-  if (e.key === "Enter") {
-    if (e.repeat) return;
-    const first = visibleRows()[0];
-    if (first) {
-      e.preventDefault();
-      flyTo(first.dataset.filmId);
-    }
-  } else if (e.key === "ArrowDown") {
-    const first = visibleRows()[0];
-    if (first) {
-      e.preventDefault();
-      first.focus();
-    }
-  }
-});
-
-el.indexList.addEventListener("click", (e) => {
+function onIndexClick(e) {
   const row = e.target.closest(".index-row");
-  if (row) flyTo(row.dataset.filmId);
-});
+  if (!row || !has3d()) return;
+  closePanel({ restoreFocus: false });
+  focusStage();
+  state.pull.pullFilm(row.dataset.filmId);
+}
 
-// Arrow keys move between rows; ArrowUp from the first row returns to the filter.
-el.indexList.addEventListener("keydown", (e) => {
-  if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-  const rows = visibleRows();
+function onIndexKey(e) {
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+  const rows = [...el.indexList.querySelectorAll(".index-row")];
   const i = rows.indexOf(document.activeElement);
   if (i === -1) return;
   e.preventDefault();
   e.stopPropagation();
-  if (e.key === "Home") rows[0].focus();
-  else if (e.key === "End") rows[rows.length - 1].focus();
-  else if (e.key === "ArrowDown") rows[Math.min(rows.length - 1, i + 1)].focus();
-  else if (i === 0) el.filter.focus();
-  else rows[i - 1].focus();
-});
+  const next =
+    e.key === "Home" ? 0 :
+    e.key === "End" ? rows.length - 1 :
+    e.key === "ArrowDown" ? Math.min(rows.length - 1, i + 1) : Math.max(0, i - 1);
+  rows[next].focus();
+}
 
 // ---------------------------------------------------------------------------
 // List view
 // ---------------------------------------------------------------------------
 
-function posterFor(film) {
-  if (film.poster) {
-    return h(
-      "div",
-      { class: "list-card-poster" },
-      h("img", {
-        src: film.poster,
-        alt: "",
-        loading: "lazy",
-        decoding: "async",
-        width: "376",
-        height: "470",
-      })
-    );
-  }
-  return h(
-    "div",
-    { class: "list-card-poster card-poster--title", "aria-hidden": "true" },
-    h("span", { class: "card-title-art", text: titleOf(film) })
-  );
-}
-
 function buildList(films) {
-  const items = films.map((film) => {
+  const items = films.map((film, i) => {
     const url = safeFilmUrl(film);
-    const linked = url !== null;
-    const body = h(
-      "div",
-      { class: "list-card-body" },
-      h(
-        "h3",
-        { class: "list-card-title" },
-        titleOf(film),
-        linked ? h("span", { class: "ext", "aria-hidden": "true", text: "↗" }) : null
-      ),
-      metaOf(film) ? h("p", { class: "list-card-meta", text: metaOf(film) }) : null,
-      film.blurb ? h("p", { class: "list-card-blurb", text: film.blurb }) : null
-    );
-    const card = linked
-      ? h(
-          "a",
-          {
-            class: "list-card",
-            href: url,
-            target: "_blank",
-            rel: "noopener",
-            style: { "--accent": accentOf(film) },
-            "aria-label": `${titleOf(film)}${film.year ? ` (${film.year})` : ""}${film.role ? `, ${film.role}` : ""} — opens in a new tab`,
-          },
-          posterFor(film),
-          body
-        )
-      : h(
-          "div",
-          { class: "list-card list-card--pending", style: { "--accent": accentOf(film) } },
-          posterFor(film),
-          body
-        );
+    const accent = /^#[0-9a-f]{3,8}$/i.test(film.accent || "") ? film.accent : "#d9a441";
+    const poster = film.poster
+      ? h("div", { class: "list-card-poster" },
+          h("img", { src: film.poster, alt: "", loading: "lazy", decoding: "async", width: "440", height: "550" }))
+      : h("div", { class: "list-card-poster list-card-poster--title", style: { "--card-accent": accent }, "aria-hidden": "true" },
+          h("span", { text: titleOf(film) }));
+    const meta = [film.year, film.category || "Film"].filter((x) => x != null && x !== "").join(" · ");
+    const body = [
+      h("span", { class: "list-card-num", "aria-hidden": "true", text: pad2(i + 1) }),
+      h("h3", { class: "list-card-title", text: titleOf(film) }),
+      h("p", { class: "list-card-meta", text: meta }),
+      film.blurb ? h("p", { class: "list-card-blurb", text: film.blurb }) : null,
+      url
+        ? h("span", { class: "list-card-cta", "aria-hidden": "true", text: "Step inside →" })
+        : h("span", { class: "list-card-cta list-card-cta--pending", text: "Link coming soon." }),
+    ];
+    const card = url
+      ? h("a", { class: "list-card", href: url, id: `list-${film.id}` }, poster, ...body)
+      : h("div", { class: "list-card", id: `list-${film.id}` }, poster, ...body);
     return h("li", {}, card);
   });
   el.listGrid.replaceChildren(...items);
-  el.listCount.textContent = `${films.length} ${films.length === 1 ? "film" : "films"} · each opens in a new tab`;
+  el.listCount.textContent = `Filmography · ${pad2(films.length)} films`;
 }
 
 // ---------------------------------------------------------------------------
-// Keyboard (SPEC §9)
+// Sound: 55 Hz sine + filtered brown noise, synthesized (no file)
 // ---------------------------------------------------------------------------
 
-// One-shot keys: a held key must not re-fire them.
-const ONE_SHOT = new Set(["Enter", "/", "i", "I", "l", "L", "0"]);
+function createAmbience() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  let ctx = null;
+  let master = null;
+  let on = false;
+  let suspendTimer = 0;
+
+  function build() {
+    ctx = new AC();
+    master = ctx.createGain();
+    master.gain.value = 0;
+    master.connect(ctx.destination);
+
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.value = 55;
+    const oscGain = ctx.createGain();
+    oscGain.gain.value = 0.5;
+    osc.connect(oscGain).connect(master);
+
+    // Brown noise, 4 s loop, de-trended so the loop point doesn't click.
+    const length = Math.floor(ctx.sampleRate * 4);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < length; i++) {
+      last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02;
+      data[i] = last * 3.5;
+    }
+    const drift = data[length - 1] - data[0];
+    for (let i = 0; i < length; i++) data[i] -= drift * (i / (length - 1));
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    noise.loop = true;
+    const lowpass = ctx.createBiquadFilter();
+    lowpass.type = "lowpass";
+    lowpass.frequency.value = 340;
+    lowpass.Q.value = 0.4;
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.value = 0.6;
+    noise.connect(lowpass).connect(noiseGain).connect(master);
+
+    osc.start();
+    noise.start();
+  }
+
+  function ramp(value, seconds) {
+    const t = ctx.currentTime;
+    master.gain.cancelScheduledValues(t);
+    master.gain.setValueAtTime(master.gain.value, t);
+    master.gain.linearRampToValueAtTime(value, t + seconds);
+  }
+
+  return {
+    get on() { return on; },
+    async set(next) {
+      on = next;
+      window.clearTimeout(suspendTimer);
+      try {
+        if (on) {
+          if (!ctx) build();
+          await ctx.resume();
+          if (on) ramp(0.06, 1.6);
+        } else if (ctx) {
+          ramp(0, 0.7);
+          suspendTimer = window.setTimeout(() => { if (!on) ctx.suspend(); }, 800);
+        }
+      } catch (error) {
+        console.warn("[sound] unavailable", error);
+      }
+    },
+    pause() { if (ctx && on) ctx.suspend(); },
+    resume() { if (ctx && on) ctx.resume(); },
+  };
+}
+
+function initSound() {
+  const ambience = createAmbience();
+  if (!ambience) return;
+  el.soundBtn.hidden = false;
+  el.soundBtn.addEventListener("click", () => {
+    const next = !ambience.on;
+    ambience.set(next);
+    el.soundBtn.textContent = next ? "Sound on" : "Sound off";
+    el.soundBtn.setAttribute("aria-pressed", String(next));
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) ambience.pause();
+    else ambience.resume();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Navigation helpers
+// ---------------------------------------------------------------------------
+
+function whenClosed(fn) {
+  if (!state.pull?.isOpen()) { fn(); return; }
+  state.pull.close();
+  let frames = 0;
+  const tick = () => {
+    if (!state.pull.isOpen()) fn();
+    else if (++frames < 240) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+function goHome() {
+  if (!has3d()) return;
+  if (state.introOpen) closeIntro({ focus: false });
+  closePanel({ restoreFocus: false });
+  focusStage();
+  whenClosed(() => state.flight.goTo(0));
+}
+
+// ---------------------------------------------------------------------------
+// Keyboard (SPEC §10)
+// ---------------------------------------------------------------------------
+
+const ONE_SHOT = new Set(["Enter", "i", "I", "l", "L", "0", "Escape"]);
 
 function onKeyDown(e) {
   if (isComposing(e)) return;
-  if (e.key === "Tab") {
-    trapTab(e);
-    return;
-  }
+  if (e.key === "Tab") { trapTab(e); return; }
   if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
-
   const key = e.key;
   if (e.repeat && ONE_SHOT.has(key)) return;
 
   if (key === "Escape") {
     if (state.introOpen) closeIntro();
-    else if (state.panel) {
-      // SPEC §9: one Esc closes the panel and drops the selection.
-      const hadPanel = state.panel;
-      closePanel();
-      if (state.panel !== hadPanel) state.tunnel?.clearSelection();
-    } else if (state.tunnel?.getSelectedId()) state.tunnel.clearSelection();
+    else if (state.panel) closePanel();
+    else if (state.pull?.isOpen()) state.pull.close();
     else return;
     e.preventDefault();
     return;
   }
 
-  // While typing in the filter, only Esc (above) is a shortcut.
   if (isTypingTarget(e.target)) return;
+  if (!state.ready || state.mode !== "3d") return;
 
-  // Intro: Enter dismisses it, L jumps to the list; everything else waits.
   if (state.introOpen) {
-    if (key === "Enter") {
-      e.preventDefault();
-      closeIntro();
-    } else if (key === "l" || key === "L") {
-      e.preventDefault();
-      openPanel("list");
-    }
-    return;
-  }
-
-  // Before the films load only L (remembered) does anything.
-  if (!state.ready) {
-    if (key === "l" || key === "L") {
-      e.preventDefault();
-      state.pendingList = true;
-    }
+    if (key === "Enter") { e.preventDefault(); closeIntro(); }
+    else if (key === "l" || key === "L") { e.preventDefault(); openPanel("list"); }
     return;
   }
 
   switch (key) {
-    case "/":
-      e.preventDefault();
-      openPanel("index", { focus: el.filter });
-      return;
     case "i":
     case "I":
       e.preventDefault();
@@ -642,38 +650,36 @@ function onKeyDown(e) {
       return;
   }
 
-  // Tunnel navigation only when no panel is covering it.
-  if (state.panel || !state.tunnel) return;
+  if (state.panel || !has3d()) return;
+  const pull = state.pull;
 
   switch (key) {
-    case "ArrowUp":
-    case "k":
-    case "K":
+    case "ArrowLeft":
+    case "ArrowRight":
+      if (!pull.isOpen()) return;
       e.preventDefault();
-      state.tunnel.step(-1);
+      if (key === "ArrowLeft") pull.prev();
+      else pull.next();
       return;
+    case "ArrowUp":
     case "ArrowDown":
-    case "j":
-    case "J":
       e.preventDefault();
-      state.tunnel.step(1);
+      if (pull.isOpen()) return;
+      state.flight.nudge(key === "ArrowDown" ? 0.05 : -0.05);
       return;
     case "0":
       e.preventDefault();
-      state.tunnel.reset();
+      goHome();
       return;
     case "Enter": {
-      // let focused links/buttons do their own thing
       const active = document.activeElement;
-      if (active && active !== document.body && active !== el.stage && active.matches("a, button")) return;
-      e.preventDefault();
-      // mid-flight: selection commits on arrival, so don't redirect the flight
-      if (state.tunnel.isFlying?.()) return;
-      if (state.tunnel.getSelectedId()) {
-        state.tunnel.openSelected();
-      } else {
-        const nearest = state.tunnel.getNearestFilm();
-        if (nearest) state.tunnel.flyToFilm(nearest.id);
+      if (active && active !== document.body && active !== el.stage && active.matches("a, button, [role='button']")) return;
+      if (pull.isOpen() || state.chapter !== 3) return;
+      const card = state.sceneApi.highlightedCard();
+      if (card) {
+        e.preventDefault();
+        clearHover();
+        pull.pull(card);
       }
       return;
     }
@@ -696,91 +702,115 @@ function filmIdFromHash() {
 }
 
 function followHash() {
+  if (!has3d()) return;
   const id = filmIdFromHash();
-  if (id && id !== state.tunnel.getSelectedId()) state.tunnel.flyToFilm(id);
+  if (!id || id === state.pulledId) return;
+  if (state.introOpen) closeIntro({ focus: false });
+  closePanel({ restoreFocus: false });
+  state.pull.pullFilm(id);
 }
 
 // ---------------------------------------------------------------------------
 // Public
 // ---------------------------------------------------------------------------
 
-/** Shown when films.json can't be fetched or parsed. */
+/** films.json failed: nothing to show but a message and the shelf link. */
 export function showLoadError(error) {
   root.classList.add("boot-failed");
-  state.introOpen = false;
-  state.pendingList = false;
   el.intro.hidden = true;
-  if (location.protocol !== "file:" && el.statusBody) {
+  root.classList.add("intro-seen");
+  if (location.protocol !== "file:") {
     el.statusBody.textContent =
       "The film list (data/films.json) didn’t load" +
       (error?.message ? ` — ${error.message}.` : ".") +
-      " If you opened this file directly, serve the folder over http instead.";
+      " Try reloading the page.";
   }
   el.status.hidden = false;
-  el.status.querySelector("a")?.focus({ preventScroll: true });
 }
 
 /**
- * @param {{ films: object[], data: object, tunnel: object|null }} opts
- * `tunnel` may be null if construction failed; the list view then stands in.
+ * @param {object} opts
+ * @param {object[]} opts.films
+ * @param {"3d"|"list"} opts.mode   "list" when WebGL / the 3D modules failed
  */
-export function initUI({ films, data, tunnel }) {
+export function initUI({ films, mode, sceneApi = null, flight = null, pull = null, reducedMotion = false, isTouch = false, note = "" }) {
   state.films = films;
   state.byId = new Map(films.map((f) => [f.id, f]));
-  state.tunnel = tunnel;
-
-  // Footer
-  if (isSafeUrl(data.shelfUrl)) el.shelfLinks.forEach((a) => (a.href = data.shelfUrl));
-  if (isSafeUrl(data.contact)) {
-    el.contactLink.href = data.contact;
-    if (/^https?:/i.test(data.contact)) {
-      el.contactLink.target = "_blank";
-      el.contactLink.rel = "noopener";
-    }
-    el.contactLink.hidden = false;
-  }
+  state.mode = mode;
+  state.sceneApi = sceneApi;
+  state.flight = flight;
+  state.pull = pull;
+  state.reducedMotion = reducedMotion;
+  state.isTouch = isTouch;
 
   buildIndex(films);
   buildList(films);
-
+  window.addEventListener("keydown", onKeyDown);
   state.ready = true;
-  const wantList = state.pendingList;
-  state.pendingList = false;
 
-  if (!tunnel) {
-    // The tunnel failed to build: fall back to the plain list. Hide "Back to
-    // the tunnel" first so focus lands on content, not on a vanishing button.
-    el.indexBtn.hidden = true;
-    state.introOpen = false;
+  if (mode !== "3d") {
+    // The list is the page.
+    root.classList.add("mode-list", "intro-seen");
     el.intro.hidden = true;
-    el.list.querySelector(".panel-close").hidden = true;
-    openPanel("list", { focus: el.listGrid.querySelector("a.list-card") || $("#film-list-title") });
+    el.list.classList.add("is-open");
+    el.list.removeAttribute("inert");
+    el.list.removeAttribute("role");
+    el.list.removeAttribute("aria-modal");
+    if (note) {
+      el.listNote.textContent = note;
+      el.listNote.hidden = false;
+    }
+    const target = filmIdFromHash();
+    if (target) document.getElementById(`list-${target}`)?.scrollIntoView({ block: "start" });
     return;
   }
 
-  // Wordmark: back to the tunnel start instead of reloading the page.
-  el.wordmark.addEventListener("click", (e) => {
-    e.preventDefault();
-    closePanel({ restoreFocus: false });
-    tunnel.clearSelection();
-    tunnel.reset();
-    focusStage();
-  });
+  if (isTouch) el.hint.textContent = "Tap a card to pull it off the wall.";
+  if (reducedMotion) el.listBtn.hidden = false;
 
-  // Seed the readout if the tunnel didn't report yet.
-  if (!state.nearestId) {
-    const nearest = tunnel.getNearestFilm?.();
-    const i = nearest ? films.findIndex((f) => f.id === nearest.id) : -1;
-    if (i !== -1) onNearestChange(nearest, i, films.length);
+  // HUD
+  el.wordmark.addEventListener("click", goHome);
+  el.indexBtn.addEventListener("click", () => togglePanel("index"));
+  el.listBtn.addEventListener("click", () => togglePanel("list"));
+  document.querySelector('[data-action="close-index"]').addEventListener("click", () => closePanel());
+  document.querySelector('[data-action="close-list"]').addEventListener("click", () => closePanel());
+  el.introEnter.addEventListener("click", () => closeIntro());
+  el.indexList.addEventListener("click", onIndexClick);
+  el.indexList.addEventListener("keydown", onIndexKey);
+  initSound();
+
+  // Detail controls
+  document.querySelector('[data-action="close-detail"]').addEventListener("click", () => pull.close());
+  document.querySelector('[data-action="prev"]').addEventListener("click", () => pull.prev());
+  document.querySelector('[data-action="next"]').addEventListener("click", () => pull.next());
+
+  // Pointer
+  window.addEventListener("pointermove", onPointerMove, { passive: true });
+  el.canvas.addEventListener("pointerdown", onPointerDown);
+  el.canvas.addEventListener("pointerup", onStagePointerUp);
+  el.canvas.addEventListener("pointercancel", () => { pointer.down = null; });
+  el.canvas.addEventListener("pointerleave", () => { pointer.overStage = false; clearHover(); });
+  el.catcher.addEventListener("pointerdown", onPointerDown);
+  el.catcher.addEventListener("pointerup", onCatcherPointerUp);
+  window.addEventListener("blur", clearHover);
+  // Scrolling moves the camera under a still pointer: re-test the hover.
+  window.addEventListener("scroll", () => {
+    if (pointer.overStage && !pointer.frame) pointer.frame = requestAnimationFrame(hoverFrame);
+  }, { passive: true });
+
+  // Chapter state may have been reported before initUI (createFlight fires initially).
+  if (flight && !state.chapter) onChapterChange(flight.getChapter());
+  syncHint();
+
+  // Deep link wins over the intro.
+  if (filmIdFromHash()) {
+    markIntroSeen();
+    el.intro.hidden = true;
+    followHash();
+  } else if (!introSeen()) {
+    openIntro();
+  } else {
+    el.intro.hidden = true;
   }
-
-  openIntroIfNeeded();
-  syncPaused();
-  if (wantList) openPanel("list"); // L pressed while loading (closes the intro too)
-
-  followHash();
   window.addEventListener("hashchange", followHash);
-
-  // Hide the tooltip when the pointer leaves the stage for the chrome.
-  el.stage.addEventListener("pointerleave", hideTooltip);
 }

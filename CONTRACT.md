@@ -1,79 +1,75 @@
-# Build contract (shared by all agents)
+# Build contract v2 (shared by all agents)
 
-Full spec: `SPEC.md` (sections referenced as §N). This file fixes the seams between
-files so agents can work in parallel. **Only edit the files you own.**
+Spec: `SPEC.md` (v2, Three.js card tunnel). This file fixes the seams so agents can
+work in parallel. **Only edit files you own.** The previous v1 CSS-tunnel build
+(js/tunnel.js) has been deleted; js/ui.js, js/main.js, css/style.css, index.html
+are v1 leftovers to be REWRITTEN by their owner.
 
-## File ownership
+## Ownership
 
-| File(s) | Owner |
+| Files | Owner |
 |---|---|
-| `data/films.json`, `posters/*` | data agent |
-| `fonts/*`, `css/fonts.css`, `vendor/gsap/*`, `package.json`, `README.md` | assets agent |
-| `js/tunnel.js` | tunnel agent |
-| `index.html`, `css/style.css`, `js/ui.js`, `js/main.js` | UI agent |
+| `data/films.json`, `posters/*`, `scripts/build-noscript.mjs` | data agent |
+| `vendor/*`, `fonts/*`, `css/fonts.css`, `package.json`, `README.md` | assets agent |
+| `js/scene.js`, `js/flight.js` | 3D agent |
+| `index.html`, `css/style.css`, `js/main.js`, `js/pull.js`, `js/ui.js` | UI agent |
 
-## Module loading
+## Modules
 
-- `index.html` declares an import map: `{"imports": {"gsap": "./vendor/gsap/index.js"}}`
-  (vendor/gsap = a copy of the ESM files from `node_modules/gsap/`). Code imports
-  `import gsap from "gsap";`.
-- `index.html` links `css/fonts.css` (the @font-face rules, families exactly
-  `"Space Grotesk"`, `"Inter"`, `"Space Mono"`) then `css/style.css`.
-- Entry is `<script type="module" src="./js/main.js">`.
+Import map in index.html:
+```json
+{ "imports": {
+  "three": "./vendor/three/three.module.js",
+  "gsap": "./vendor/gsap/index.js",
+  "gsap/ScrollTrigger": "./vendor/gsap/ScrollTrigger.js"
+} }
+```
+Code: `import * as THREE from "three"; import gsap from "gsap"; import { ScrollTrigger } from "gsap/ScrollTrigger";`
+(flight.js calls `gsap.registerPlugin(ScrollTrigger)`.)
+
+Fonts (css/fonts.css): `"Bodoni Moda"` (display, normal + italic, 400–700), `"Inter"`, `"Space Mono"`.
+CSS vars the 3D agent may read for canvas title cards: use the literal family `"Bodoni Moda"` and await `document.fonts.load('700 64px "Bodoni Moda"')` before drawing.
 
 ## films.json
+Per SPEC §2. Each film has `category` (string). `poster` relative path or null. `url` may be null.
 
-Exactly the schema in §2. Top level also may contain `"contact": "<url or mailto>" | null`.
-`poster` paths are relative to site root (`posters/film-01.jpg`) or `null`.
-Fields may be `null` with a sibling `"todo"` string.
+## DOM the UI agent provides (index.html)
+- `<div class="stage" id="stage"><canvas id="scene-canvas"></canvas></div>` — fixed full-viewport.
+- `<div id="scroll-track" style="height:450vh">` — the scroll length; ScrollTrigger trigger element. Page body scrolls natively.
 
-## js/tunnel.js API
-
+## js/scene.js (3D agent)
 ```js
-export function createTunnel(options) -> TunnelApi
+export function createScene({ canvas, films, reducedMotion, isTouch }) -> SceneApi   // throws if WebGL unavailable
 ```
+SceneApi:
+- `THREE`-objects: `renderer`, `scene`, `camera`
+- `cards`: Array<Card>, one entry per tiled wall slot. `Card = { mesh, film, filmIndex, slot, home: { position: Vector3, quaternion: Quaternion, scale: Vector3 } }`.
+   `mesh` is a THREE.Object3D (group containing face + dark edge) that pull.js may move freely (position/quaternion/scale) — scene.js must NOT overwrite a card's transform per frame.
+- `setProgress(p)` — apply camera path, floor opacity, figure walk, spotlight per SPEC §4–5 for p∈[0,1] (pure function of p + time; called by flight.js).
+- `raycastCard(clientX, clientY) -> Card | null`
+- `setHovered(card | null)` — overlay brighten (§4.2).
+- `setDim(amount, exceptCard)` — amount 0..1 lerps all other card materials from full to 0.35 brightness (store/restore). Tween-able (call every frame with gsap onUpdate).
+- `figureLookAt(worldVector3 | null)` — head turn (smoothed in scene loop); null = forward.
+- `ensureTexture(card)` — force-load its texture now (pull targets).
+- `nearestCardForFilm(filmId) -> Card` — copy best visible from the floor resting camera (nearest to camera & in front).
+- `highlightedCard() -> Card | null` — card nearest screen centre in front of camera (for Enter).
+- `pullTarget() -> { position: Vector3, quaternion: Quaternion }` — world transform 6.5 units in front of the camera, slightly left of frame (on <600px: centred, upper half), facing the camera. Scale (2.4×) applied by pull.js.
+- `onFrame(cb)` / `offFrame(cb)` — per-frame hooks (dt). scene.js owns the render loop (`renderer.setAnimationLoop`).
+- `setParallaxEnabled(bool)`; `resize()`; `dispose()`.
+- `window.__tunnelDebug.fps` maintained by scene.js.
 
-options:
-- `stage`: the `section.spotlight` element (tunnel appends `div.tunnel` into it)
-- `films`: array from films.json
-- `prefersReducedMotion`: boolean
-- `onNearestChange(film, index, total)`: called only when the film at the plane changes
-   (index is 0-based into `films`)
-- `onProgress(fraction)`: called every frame ONLY if fraction changed by >0.001 (UI writes the progress bar `transform: scaleX()`)
-- `onSelect(film | null)`: selection changed (UI updates hash with `history.replaceState`)
-- `onHover(film | null, { atPlane, clientX, clientY })`: pointer hover over a card (UI renders tooltip). `null` on leave.
-
-TunnelApi:
-- `flyToFilm(id, { instant = prefersReducedMotion } = {})` — glide so the ring containing that film reaches z=0 via nearest direction, then select it.
-- `step(dir)` — dir = +1 / -1: fly to next / previous film (in films order) and select it.
-- `openSelected()` — open selected film url in new tab (`window.open(url, "_blank", "noopener")`), no-op if url null.
-- `reset()` — return to `initialScroll` (750).
-- `clearSelection()`
-- `getSelectedId()`, `getNearestFilm()`
-- `setPaused(bool)` — when true, ignore wheel/touch input (used while intro/index/list overlays are open). Ticker keeps running.
-- `destroy()`
-
-tunnel.js owns: DOM construction (§4/§6), ticker (§8), wheel + touch input on window/stage
-(§9 touch, tap = click), card click rules (§9: at-plane opens, else fly-to), `.at-plane`
-class, responsive radii/card sizes with debounced rebuild (§11), `window.__tunnelDebug`.
-It sets `--card-w`/`--card-h` CSS vars on `.tunnel` so CSS sizes cards.
-
-Card DOM produced by tunnel.js (CSS in style.css targets exactly these):
-```html
-<div class="card [at-plane] [is-selected]" data-film-id="film-01" style="left;top;--tilt;--accent">
-  <div class="card-poster"><img src alt loading="lazy" decoding="async"></div>
-  <!-- or, when poster null: -->
-  <div class="card-poster card-poster--title"><span class="card-title-art">Title</span></div>
-  <div class="card-caption"><span class="card-caption-title">Title</span><span class="card-caption-meta">2025 · Director</span></div>
-  <div class="card-overlay"></div>
-</div>
+## js/flight.js (3D agent)
+```js
+export function createFlight({ sceneApi, trackEl, reducedMotion, onChapterChange }) -> FlightApi
 ```
-Card size via `width: var(--card-w, 180px); height: var(--card-h, 220px)`.
+- ScrollTrigger on `trackEl` (pin not needed because stage is position:fixed; scrub: 1). Maps to `sceneApi.setProgress(p)`.
+- `onChapterChange(chapter /*1|2|3*/)` fired on change (also initially).
+- FlightApi: `getProgress()`, `getChapter()`, `goTo(p, { instant=false })` (sets window scroll so ScrollTrigger lands on p; instant skips scrub smoothing), `nudge(delta)`, `disable()` / `enable()` (while a card is pulled: lock body scroll + stop updates; restore exact scroll on enable), `destroy()`.
+- Reduced motion: no flight — progress forced to 1.0 (floor state), scrolling does nothing, chapter 3.
+- Updates `window.__tunnelDebug.chapter` / `.progress`.
 
-## ui.js / main.js
+## js/pull.js (UI agent)
+Pull timeline per SPEC §6 using `sceneApi.cards`, `pullTarget()`, `setDim`, `figureLookAt`, `ensureTexture`, and `flight.disable/enable`. Exports `createPull({ sceneApi, flight, films, reducedMotion, onOpen(film), onClose() })` → `{ pull(card), pullFilm(filmId), next(), prev(), close(), isOpen(), currentFilm() }`.
 
-main.js: fetch `data/films.json`, read reduced-motion, call `createTunnel`, call `initUI({ films, data, tunnel })`
-from ui.js. ui.js owns: intro (sessionStorage key `lv-intro-seen`), HUD readout, index panel + filter,
-list view, footer, tooltip element, keyboard shortcuts (§9 — calls tunnel API), deep link on load
-(`location.hash` → `tunnel.flyToFilm`), and calls `tunnel.setPaused` while overlays are open.
-If fetch fails (e.g. opened via file://), show a visible message telling the user to run a static server.
+## js/ui.js + main.js (UI agent)
+main.js: fetch films.json → try createScene (catch → no-WebGL grid fallback) → createFlight → createPull → initUI. Pointer handling (hover/tap raycasts in chapter 3 only, rAF-throttled) lives in ui.js or pull.js. Sets `window.__tunnelDebug.pulledFilm`.
